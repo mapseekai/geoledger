@@ -3,15 +3,26 @@ import test from "node:test";
 import { validateBusinessResponse } from "./console-response";
 
 test("query pages validate and normalize the server continuation without guessing from length", () => {
+  const change = {
+    cursor: "dataset/key/1",
+    dataset: "dataset",
+    featureId: "key/1",
+  };
+  const feature = {
+    type: "Feature",
+    id: "key/1",
+    properties: {},
+    geometry: null,
+  };
   const examples = [
     {
       operation: "diff",
-      page: { changes: [{ cursor: "dataset/key/1" }] },
+      page: { changes: [{ ...change, base: null, draft: null }] },
       cursor: "dataset/key/1",
     },
     {
       operation: "commit",
-      page: { changes: [{ cursor: "dataset/key/1" }] },
+      page: { changes: [{ ...change, before: null, after: feature }] },
       cursor: "dataset/key/1",
     },
     {

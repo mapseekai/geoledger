@@ -44,6 +44,7 @@ export function CreateDatasetDialog({
     dataset?: Dataset;
     workspace?: Workspace;
     rows?: ImportedFeature[];
+    importCrs?: string;
     shape?: {
       geometryType: GeometryType;
       coordinateDimension: 2 | 3;
@@ -78,12 +79,18 @@ export function CreateDatasetDialog({
               created(dataset);
               return;
             }
+            const crs = String(form.get("crs") || "");
+            const importCrs = crs.trim();
             let shape = {
               geometryType: family,
               coordinateDimension: dimension,
-              crs: String(form.get("crs") || "EPSG:4326").trim(),
+              crs: (crs || "EPSG:4326").trim(),
             };
-            if (mode === "file" && !current.rows) {
+            if (
+              mode === "file" &&
+              !current.dataset &&
+              (!current.rows || current.importCrs !== importCrs)
+            ) {
               const file = form.get("file") as File;
               if (!file?.size)
                 throw new Error("请选择包含要素的 GeoJSON 文件。");
@@ -106,7 +113,7 @@ export function CreateDatasetDialog({
                 };
                 worker.postMessage({
                   file,
-                  crs: String(form.get("crs") || "").trim() || undefined,
+                  crs: importCrs || undefined,
                 });
               });
               if (!result.shape)
@@ -115,6 +122,7 @@ export function CreateDatasetDialog({
                 );
               current.rows = result.rows;
               current.shape = result.shape;
+              current.importCrs = importCrs;
             }
             if (mode === "file" && current.shape) shape = current.shape;
             if (!current.dataset) {
