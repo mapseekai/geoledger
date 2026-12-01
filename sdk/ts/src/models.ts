@@ -37,7 +37,7 @@ export function parseJson(raw: string): Json {
         ? Number(exact)
         : exact;
     }
-    if (Number.isInteger(number) || Math.abs(number) >= Number.MAX_SAFE_INTEGER)
+    if (Math.abs(number) >= 2 ** 53)
       throw new Error("fractional JSON number cannot be represented safely");
     return number;
   });

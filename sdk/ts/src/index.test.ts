@@ -134,6 +134,13 @@ test("integral decimal and exponent spellings must not silently lose digits", ()
   assert.throws(() => parseJson("1e-400"));
 });
 
+test("fractional decimals can round to a safe integer", () => {
+  assert.equal(parseJson("1.00000000000000001"), 1);
+  assert.equal(parseJson("9007199254740990.9"), Number.MAX_SAFE_INTEGER);
+  assert.equal(parseJson("-9007199254740990.9"), -Number.MAX_SAFE_INTEGER);
+  assert.throws(() => parseJson("9007199254740991.9"));
+});
+
 test("missing feature rejects locally and explicit deletion is supported", async () => {
   const client = new Client("http://127.0.0.1:7882", "glk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   try {
