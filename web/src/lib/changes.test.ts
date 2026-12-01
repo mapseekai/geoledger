@@ -46,3 +46,25 @@ test("changes classify workspace diffs and commit changes", () => {
   assert.equal(rows.find((r) => r.key === "x")!.changed, false);
   assert.equal(rows[0].changed, false);
 });
+
+test("a workspace diff can be empty on both sides without adding a feature", () => {
+  const raw = JSON.stringify({
+    dataset: "d",
+    featureId: "f",
+    base: null,
+    draft: null,
+  });
+  const change = parseChange("d/f", raw);
+  assert.deepEqual(change, {
+    cursor: "d/f",
+    dataset: "d",
+    featureId: "f",
+    kind: "absent",
+    before: null,
+    after: null,
+  });
+  assert.equal(diffRows(change)[0].changed, false);
+  assert.throws(() =>
+    parseChange("d/f", '{"dataset":"d","featureId":"f","base":null}'),
+  );
+});

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	pb "github.com/mapseekai/geoledger/sdk/go/internal/geoledgerv1"
 	"google.golang.org/grpc"
@@ -81,7 +82,7 @@ func failure(err error) error {
 			continue
 		}
 		detail := new(pb.ErrorDetail)
-		if proto.Unmarshal(item.Value, detail) != nil || detail.Code == "" {
+		if proto.Unmarshal(item.Value, detail) != nil || strings.TrimSpace(detail.Code) == "" {
 			continue
 		}
 		result.Code = detail.Code
@@ -534,6 +535,10 @@ func (c *Client) Audit(ctx context.Context, project string, after, n int64) (Aud
 // Use this to recover a serialized intent; retry every field unchanged after an
 // uncertain outcome. It does not update any existing Workspace handle.
 func (c *Client) Publish(ctx context.Context, intent Publication) (PublicationResult, error) {
+	if !utf8.ValidString(intent.Project) || !utf8.ValidString(intent.Workspace) ||
+		!utf8.ValidString(intent.RequestID) || !utf8.ValidString(intent.Message) {
+		return PublicationResult{}, invalid("publication text must be valid UTF-8")
+	}
 	var r PublicationResult
 	e := call(c, ctx, c.rpc.Publish, &pb.PublishRequest{Project: intent.Project, Workspace: intent.Workspace, ExpectedWorkspaceVersion: intent.ExpectedWorkspaceVersion, RequestId: intent.RequestID, Message: intent.Message}, &r)
 	if e == nil && (r.Workspace != intent.Workspace || r.Status != "published" || r.Revision <= 0 || intent.ExpectedWorkspaceVersion < 0 || intent.ExpectedWorkspaceVersion == math.MaxInt64 || r.Version != intent.ExpectedWorkspaceVersion+1) {

@@ -115,6 +115,27 @@ func TestUnknownPublicationOutcomeReusesAnImmutableIntent(t *testing.T) {
 	}
 }
 
+func TestInvalidPublicationTextDoesNotLockWorkspace(t *testing.T) {
+	rpc := &contractRPC{}
+	w := draftWith(rpc)
+	ctx := context.Background()
+
+	_, err := w.Publish(ctx, string([]byte{0xff}))
+	requireBusinessError(t, err, "invalid_argument", false)
+	if w.PendingPublication() != nil || len(rpc.publications) != 0 {
+		t.Fatal("invalid local text left a pending intent or reached the RPC")
+	}
+	if _, err = w.Delete(ctx, "dataset", "one"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Publish(ctx, "修正发布说明"); err != nil {
+		t.Fatal(err)
+	}
+	if len(rpc.publications) != 1 || rpc.publications[0].ExpectedWorkspaceVersion != 5 {
+		t.Fatal("corrected publication did not reach the RPC with the current version")
+	}
+}
+
 func TestBusinessConflictDetailsAndDefiniteFailure(t *testing.T) {
 	raw := `{"type":"Feature","id":"one","geometry":null,"properties":{"exact":9007199254740993}}`
 	s, err := status.New(codes.Aborted, "merge conflicts").WithDetails(&pb.ErrorDetail{
