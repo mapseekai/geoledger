@@ -14,13 +14,14 @@ import platform
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import urllib.error
 import urllib.request
 import uuid
 
-from benchmark import fingerprint, monitor, native_leaks, ports, stop
+from benchmark import fingerprint, host_snapshot, monitor, native_leaks, ports, stop, write_postgres_resources
 
 
 # SQL fixture initialization targets the current service storage contract only.
@@ -350,7 +351,7 @@ def main():
     log = stats_log = None
     result = {"success": False, "backend": args.backend, "phase": "startup", "crs": crs, "internal_srid": INTERNAL_SRID, "source_srid": source_srid}
     command = [str(args.server.resolve()), "--storage", args.backend, "--data-dir", str(output / "data"), "--http", f"127.0.0.1:{http}", "--grpc", f"127.0.0.1:{grpc}", "--request-timeout-secs", "600", "--db-statement-timeout-secs", "600"]
-    (output / "environment.json").write_text(json.dumps({"backend": args.backend, "platform": platform.platform(), "server_command": command, "server_sha256": fingerprint(args.server), "client_sha256": fingerprint(args.client), "fixture": str(args.fixture.resolve()), "fixture_sha256": fingerprint(args.fixture), "metadata": metadata, "rounds": args.rounds, "load_seconds": args.load_seconds, "load_workers": args.load_workers, "postgis_image": args.postgis_image if args.backend == "postgis" else None, "timeout_seconds": args.timeout, "expected_storage_format": STORAGE_FORMAT, "internal_srid": INTERNAL_SRID, "source_srid": source_srid, "fixture_method": "untimed SQL in fresh disposable storage; measured client RPC only"}, indent=2))
+    (output / "environment.json").write_text(json.dumps({"backend": args.backend, "platform": platform.platform(), "processor": platform.processor(), "host": host_snapshot(), "runner": {key: os.environ.get(key) for key in ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "ImageVersion")}, "server_command": command, "server_sha256": fingerprint(args.server), "client_sha256": fingerprint(args.client), "fixture": str(args.fixture.resolve()), "fixture_sha256": fingerprint(args.fixture), "metadata": metadata, "rounds": args.rounds, "load_seconds": args.load_seconds, "load_workers": args.load_workers, "postgis_image": args.postgis_image if args.backend == "postgis" else None, "timeout_seconds": args.timeout, "expected_storage_format": STORAGE_FORMAT, "internal_srid": INTERNAL_SRID, "source_srid": source_srid, "fixture_method": "untimed SQL in fresh disposable storage; measured client RPC only"}, indent=2))
 
     def psql(sql):
         completed = subprocess.run(["docker", "exec", "-i", container, "psql", "-At", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "geoledger_test"], input=sql, capture_output=True, text=True)
@@ -389,7 +390,7 @@ def main():
             else:
                 raise RuntimeError("PostGIS startup timeout")
             env["GL_DATABASE_URL"] = f"postgresql://postgres@127.0.0.1:{dbport}/geoledger_test?sslmode=disable"
-            stats_log = (output / "postgres-resources.jsonl").open("w")
+            stats_log = tempfile.TemporaryFile(dir=output)
             stats = subprocess.Popen(["docker", "stats", "--format", "{{json .}}", container], stdout=stats_log, stderr=subprocess.STDOUT, start_new_session=True)
         log = (output / "server.log").open("w")
         server = start_server()
@@ -497,7 +498,7 @@ def main():
         if log:
             log.close()
         if stats_log:
-            stats_log.close()
+            write_postgres_resources(stats_log, output / "postgres-resources.jsonl")
         if docker_started:
             with (output / "postgres.log").open("w") as docker_log:
                 subprocess.run(["docker", "logs", container], stdout=docker_log, stderr=subprocess.STDOUT, check=False)

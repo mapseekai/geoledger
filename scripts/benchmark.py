@@ -9,6 +9,7 @@ Optional HTTP read pressure: --k6 /path/to/k6 (rates 5,20,50 requests/sec).
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -16,6 +17,8 @@ import platform
 import re
 import socket
 import subprocess
+import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -114,20 +117,105 @@ def stop(process):
             process.wait()
 
 
+def failure_tail(path, env):
+    """Keep bounded failure evidence without publishing disposable credentials."""
+    try:
+        with Path(path).open("rb") as source:
+            source.seek(0, os.SEEK_END)
+            if source.tell() > 65536:
+                source.seek(-65536, os.SEEK_END)
+                source.readline()  # Drop a partial line, including any partial credential.
+            else:
+                source.seek(0)
+            text = source.read().decode("utf-8", errors="replace")
+    except OSError:
+        return "[failure log unavailable]"
+    secrets = [value for key, value in env.items()
+               if value and re.search(r"(?:API_KEY|TOKEN|PASSWORD|SECRET)$", key)]
+    if env.get("GL_API_KEY_FILE"):
+        for name in (env["GL_API_KEY_FILE"], env["GL_API_KEY_FILE"] + ".password"):
+            try:
+                value = Path(name).read_text(errors="replace").strip()
+            except OSError:
+                continue
+            if value:
+                secrets.append(value)
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, "[REDACTED]")
+    text = re.sub(r"\bgl[ks]_[0-9a-fA-F]{64}\b", "[REDACTED]", text)
+    text = re.sub(r"(?i)(Bearer\s+)[^\s\"',}]+", r"\1[REDACTED]", text)
+    text = re.sub(r"([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@", r"\1[REDACTED]@", text)
+    text = re.sub(r'''(?i)(["']?(?:api[_-]?key|password|token|secret|x-geoledger-session)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;]+)''', r"\1[REDACTED]", text)
+    return "\n".join(text.splitlines()[-40:])[-8192:]
+
+
+def host_snapshot():
+    """Read optional guest CPU counters; missing telemetry never changes a gate."""
+    result = {"time_unix": time.time(), "cpu_count": os.cpu_count()}
+    try:
+        result["load_average"] = list(os.getloadavg())
+    except (AttributeError, OSError):
+        pass
+    try:
+        cpu = Path("/proc/stat").read_text().splitlines()[0].split()
+        if cpu[0] == "cpu":
+            names = ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")
+            result["cpu_ticks"] = dict(zip(names, map(int, cpu[1:9])))
+        memory = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, value = line.split(":", 1)
+            if key in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"):
+                memory[key] = int(value.split()[0])
+        result["memory_kib"] = memory
+    except (OSError, ValueError, IndexError):
+        pass
+    return result
+
+
+def write_postgres_resources(stream, destination):
+    """Write Docker stats as JSON objects after collection ends."""
+    with stream:
+        try:
+            stream.seek(0)
+            with destination.open("w", encoding="utf-8") as output:
+                for raw in stream:
+                    line = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", raw).strip()
+                    try:
+                        sample = json.loads(line)
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        continue
+                    if isinstance(sample, dict):
+                        output.write(json.dumps(sample) + "\n")
+        except OSError:
+            print("Could not write the PostGIS resource samples", file=sys.stderr)
+
+
 def monitor(command, env, server, output, name, timeout, rss_limit):
     started = time.monotonic()
     peak = {"server_rss_mib": 0, "client_rss_mib": 0}
     reason = None
+    host = None
     with (output / f"{name}.log").open("w") as log, (output / f"{name}-memory.jsonl").open("w") as memory:
         child = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
             while child.poll() is None:
                 sample = {"seconds": round(time.monotonic() - started, 3)}
+                if host is None or sample["seconds"] - host["seconds"] >= 2:
+                    host = {"seconds": sample["seconds"], **host_snapshot()}
+                sample["host"] = host
                 for label, process in [("server", server), ("client", child)]:
-                    raw = subprocess.run(["ps", "-o", "rss=", "-p", str(process.pid)], capture_output=True, text=True).stdout.strip()
+                    raw = subprocess.run(["ps", "-o", "rss=", "-o", "%cpu=", "-p", str(process.pid)], capture_output=True, text=True).stdout.split()
                     if raw:
                         key = f"{label}_rss_mib"
-                        sample[key] = int(raw) / 1024
+                        sample[key] = int(raw[0]) / 1024
+                        if len(raw) > 1:
+                            # The averaging window for %cpu depends on the platform.
+                            try:
+                                cpu = float(raw[1])
+                                if math.isfinite(cpu):
+                                    sample[f"{label}_cpu_percent_average"] = cpu
+                            except ValueError:
+                                pass
                         peak[key] = max(peak[key], sample[key])
                         if sample[key] > rss_limit:
                             reason = f"{label} exceeded {rss_limit} MiB RSS safety ceiling"
@@ -142,6 +230,9 @@ def monitor(command, env, server, output, name, timeout, rss_limit):
                     break
                 time.sleep(0.5)
             result = {"exit_code": child.wait(), "seconds": time.monotonic() - started, **peak, "stopped_reason": reason}
+            if result["exit_code"] or reason:
+                log.flush()
+                result["output_tail"] = failure_tail(output / f"{name}.log", env)
             (output / f"{name}-process.json").write_text(json.dumps(result, indent=2))
             print(json.dumps({"test": name, **result}), flush=True)
             return result
@@ -181,7 +272,7 @@ def main():
                 time.sleep(0.5)
             else:
                 raise RuntimeError("PostGIS startup timeout")
-            database_log = (output / "postgres-resources.jsonl").open("w")
+            database_log = tempfile.TemporaryFile(dir=output)
             database_monitor = subprocess.Popen(["docker", "stats", "--format", "{{json .}}", container], stdout=database_log, stderr=subprocess.STDOUT, start_new_session=True)
             env["GL_DATABASE_URL"] = f"postgresql://postgres@127.0.0.1:{dbport}/geoledger_test?sslmode=disable"
         base = f"http://127.0.0.1:{http}"
@@ -234,7 +325,7 @@ def main():
         stop(server)
         stop(database_monitor)
         if database_log:
-            database_log.close()
+            write_postgres_resources(database_log, output / "postgres-resources.jsonl")
         if docker_started:
             with (output / "postgres.log").open("w") as log:
                 subprocess.run(["docker", "logs", container], stdout=log, stderr=subprocess.STDOUT, check=False)

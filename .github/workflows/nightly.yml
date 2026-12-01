@@ -69,6 +69,18 @@ jobs:
           [[ "$database" == geoledger_test ]] || { echo 'dedicated geoledger_test database required' >&2; exit 1; }
           psql -h 127.0.0.1 -U mapseekai -d geoledger_test -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION IF NOT EXISTS postgis'
           GL_DATABASE_URL="$GL_TEST_DATABASE_URL" ./scripts/load-test.sh
+      - name: Stop completed capacity and HTTP database
+        env:
+          POSTGIS_SERVICE_ID: ${{ job.services.postgis.id }}
+          POSTGIS_SERVICE_IMAGE: postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6
+        run: |
+          set -euo pipefail
+          [[ "$POSTGIS_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]] || { echo 'expected this job service container ID' >&2; exit 1; }
+          identity=$(docker inspect --format '{{.Id}} {{.Config.Image}}' "$POSTGIS_SERVICE_ID")
+          [[ "$identity" == "$POSTGIS_SERVICE_ID $POSTGIS_SERVICE_IMAGE" ]] || { echo 'service container identity differs' >&2; exit 1; }
+          # The incremental harness creates its own fresh database, as release acceptance does.
+          docker stop --timeout 30 "$POSTGIS_SERVICE_ID"
+          printf '{"stopped":true,"container_id":"%s"}\n' "$POSTGIS_SERVICE_ID" > "$RUNNER_TEMP/nightly-postgis-cleanup.json"
       - name: Incremental CRUD soak on both backends
         env:
           GL_SPATIALITE_EXTENSION: /usr/lib/x86_64-linux-gnu/mod_spatialite.so
@@ -93,9 +105,12 @@ jobs:
           name: load-summaries
           path: |
             ${{ runner.temp }}/load-*.json
+            ${{ runner.temp }}/nightly-postgis-cleanup.json
             ${{ runner.temp }}/incremental-*/result.json
             ${{ runner.temp }}/incremental-*/incremental.json
             ${{ runner.temp }}/incremental-*/soak.json
+            ${{ runner.temp }}/incremental-*/environment.json
+            ${{ runner.temp }}/incremental-*/postgres-resources.jsonl
             ${{ runner.temp }}/incremental-*/*memory.jsonl
           if-no-files-found: ignore
           retention-days: 30
