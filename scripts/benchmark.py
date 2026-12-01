@@ -17,6 +17,8 @@ import platform
 import re
 import socket
 import subprocess
+import sys
+import tempfile
 import time
 import urllib.request
 import uuid
@@ -170,6 +172,24 @@ def host_snapshot():
     return result
 
 
+def write_postgres_resources(stream, destination):
+    """Write Docker stats as JSON objects after collection ends."""
+    with stream:
+        try:
+            stream.seek(0)
+            with destination.open("w", encoding="utf-8") as output:
+                for raw in stream:
+                    line = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", raw).strip()
+                    try:
+                        sample = json.loads(line)
+                    except (json.JSONDecodeError, UnicodeDecodeError):
+                        continue
+                    if isinstance(sample, dict):
+                        output.write(json.dumps(sample) + "\n")
+        except OSError:
+            print("Could not write the PostGIS resource samples", file=sys.stderr)
+
+
 def monitor(command, env, server, output, name, timeout, rss_limit):
     started = time.monotonic()
     peak = {"server_rss_mib": 0, "client_rss_mib": 0}
@@ -184,12 +204,12 @@ def monitor(command, env, server, output, name, timeout, rss_limit):
                     host = {"seconds": sample["seconds"], **host_snapshot()}
                 sample["host"] = host
                 for label, process in [("server", server), ("client", child)]:
-                    raw = subprocess.run(["ps", "-o", "rss=,%cpu=", "-p", str(process.pid)], capture_output=True, text=True).stdout.split()
+                    raw = subprocess.run(["ps", "-o", "rss=", "-o", "%cpu=", "-p", str(process.pid)], capture_output=True, text=True).stdout.split()
                     if raw:
                         key = f"{label}_rss_mib"
                         sample[key] = int(raw[0]) / 1024
                         if len(raw) > 1:
-                            # ps reports the process lifetime average, not an instantaneous peak.
+                            # The averaging window for %cpu depends on the platform.
                             try:
                                 cpu = float(raw[1])
                                 if math.isfinite(cpu):
@@ -252,7 +272,7 @@ def main():
                 time.sleep(0.5)
             else:
                 raise RuntimeError("PostGIS startup timeout")
-            database_log = (output / "postgres-resources.jsonl").open("w")
+            database_log = tempfile.TemporaryFile(dir=output)
             database_monitor = subprocess.Popen(["docker", "stats", "--format", "{{json .}}", container], stdout=database_log, stderr=subprocess.STDOUT, start_new_session=True)
             env["GL_DATABASE_URL"] = f"postgresql://postgres@127.0.0.1:{dbport}/geoledger_test?sslmode=disable"
         base = f"http://127.0.0.1:{http}"
@@ -305,7 +325,7 @@ def main():
         stop(server)
         stop(database_monitor)
         if database_log:
-            database_log.close()
+            write_postgres_resources(database_log, output / "postgres-resources.jsonl")
         if docker_started:
             with (output / "postgres.log").open("w") as log:
                 subprocess.run(["docker", "logs", container], stdout=log, stderr=subprocess.STDOUT, check=False)

@@ -14,13 +14,14 @@ import platform
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 import urllib.error
 import urllib.request
 import uuid
 
-from benchmark import fingerprint, host_snapshot, monitor, native_leaks, ports, stop
+from benchmark import fingerprint, host_snapshot, monitor, native_leaks, ports, stop, write_postgres_resources
 
 
 # SQL fixture initialization targets the current service storage contract only.
@@ -389,7 +390,7 @@ def main():
             else:
                 raise RuntimeError("PostGIS startup timeout")
             env["GL_DATABASE_URL"] = f"postgresql://postgres@127.0.0.1:{dbport}/geoledger_test?sslmode=disable"
-            stats_log = (output / "postgres-resources.jsonl").open("w")
+            stats_log = tempfile.TemporaryFile(dir=output)
             stats = subprocess.Popen(["docker", "stats", "--format", "{{json .}}", container], stdout=stats_log, stderr=subprocess.STDOUT, start_new_session=True)
         log = (output / "server.log").open("w")
         server = start_server()
@@ -497,7 +498,7 @@ def main():
         if log:
             log.close()
         if stats_log:
-            stats_log.close()
+            write_postgres_resources(stats_log, output / "postgres-resources.jsonl")
         if docker_started:
             with (output / "postgres.log").open("w") as docker_log:
                 subprocess.run(["docker", "logs", container], stdout=docker_log, stderr=subprocess.STDOUT, check=False)

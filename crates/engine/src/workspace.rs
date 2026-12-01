@@ -184,8 +184,16 @@ pub(super) fn workspace(
         .ok_or_else(missing)?;
     let v: i64 = r.get(1usize)?;
     let status: String = r.get(2usize)?;
-    if version.is_some_and(|x| x != v || status != "open") {
-        return Err(stale());
+    if let Some(expected) = version
+        && (expected != v || status != "open")
+    {
+        let mut error = stale();
+        // An open workspace can still reach a future version. Only a version
+        // already passed, or a closed workspace, permanently fences a request.
+        if expected < v || status != "open" {
+            error.body["error"]["code"] = json!("workspace_version_conflict");
+        }
+        return Err(error);
     }
     Ok((r.get(0usize)?, v, status))
 }
@@ -577,6 +585,16 @@ fn draft_delta(
         geometry: v.and_then(|x| x.geometry.clone()),
     })
 }
+fn stored_edit(value: Option<repository::RawFeature>) -> Result<Option<Stored>> {
+    value
+        .map(|value| {
+            Ok(Stored {
+                properties: codec::stored(&value.properties)?,
+                geometry: value.geometry,
+            })
+        })
+        .transpose()
+}
 pub(super) fn put_delta(
     t: &mut (impl DatasetRepository + WorkspaceRepository + ?Sized),
     p: &str,
@@ -611,6 +629,12 @@ pub(super) fn save(
     // Preserve the chosen value and its origin when subsequent edits invalidate it.
     // In particular an explicit deletion may equal an absent original base.
     t.invalidate_resolutions(&r.project, &r.workspace)?;
+    // Project, workspace and base are fixed for this save, after applying schema edits.
+    let mut schemas = t
+        .workspace_schemas(&r.project, &r.workspace)?
+        .into_iter()
+        .collect::<BTreeMap<_, _>>();
+    let schema_count = schemas.len();
     let mut seen = BTreeSet::new();
     let mut warnings = Vec::new();
     let mut deltas = Vec::new();
@@ -635,25 +659,34 @@ pub(super) fn save(
             })
             .transpose()?;
         let context = t.edit_base(&r.project, &r.workspace, &e.dataset, &e.feature_id, base)?;
-        let definition = effective_projection(t, &r.project, &e.dataset, base, Some(&r.workspace))?;
+        let definition = match schemas.entry(e.dataset.clone()) {
+            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(t.schema_projection(&r.project, &e.dataset, base)?)
+            }
+        };
         if let Some(value) = &mut value {
-            validate_properties(&value.properties, &definition)?;
+            validate_properties(&value.properties, definition)?;
             let previous = if definition.dropped.is_empty() {
                 None
-            } else if context.get::<_, bool>(5usize)? {
-                stored_row(&context, 3, 4)?
             } else {
-                stored_row(&context, 1, 2)?
+                let raw = match &context.draft {
+                    repository::DraftState::NoDraft => context.base.as_ref(),
+                    repository::DraftState::Deleted => None,
+                    repository::DraftState::Value(raw) => Some(raw),
+                };
+                raw.map(|value| codec::stored::<Map<String, Value>>(&value.properties))
+                    .transpose()?
             };
             for name in &definition.dropped {
                 if !value.properties.contains_key(name)
-                    && let Some(old) = previous.as_ref().and_then(|p| p.properties.get(name))
+                    && let Some(old) = previous.as_ref().and_then(|p| p.get(name))
                 {
                     value.properties.insert(name.clone(), old.clone());
                 }
             }
         }
-        if !context.get::<_, bool>(0usize)? && value == stored_row(&context, 1, 2)? {
+        if !context.resolved && value == stored_edit(context.base)? {
             t.remove_delta(&r.project, &r.workspace, &e.dataset, &e.feature_id)?;
         } else {
             let delta = draft_delta(t, &r.project, &e.dataset, &e.feature_id, value.as_ref())?;
@@ -677,7 +710,6 @@ pub(super) fn save(
     }
     t.put_deltas(&r.project, &r.workspace, &deltas)?;
     let count: i64 = t.count_deltas(&r.project, &r.workspace)?.get(0usize)?;
-    let schema_count = t.workspace_schemas(&r.project, &r.workspace)?.len();
     let version = bump(t, &r.project, &r.workspace, "open")?;
     audit(
         t,

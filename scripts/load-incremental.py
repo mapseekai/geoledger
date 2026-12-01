@@ -78,11 +78,14 @@ def main():
                     request={'workspace':workspace,'expected_workspace_version':version,'request_id':str(uuid.uuid4()),'message':'soak '+action}
                     receipt=call('publish',request)
                     timings.setdefault(f'{action}/{count}/total',[]).append((time.monotonic()-stage_started)*1000)
-                    assert call('replay',request)==receipt, 'publication replay mismatch'
+                    if call('replay', request) != receipt:
+                        raise RuntimeError('publication replay mismatch')
                     actual=call('features',{'dataset':manifest['dataset'],'feature_id':features[0]['id']},missing=action=='delete')
-                    if action=='delete': assert actual is None, 'deleted feature remains'
-                    else:
-                        assert actual['properties']==features[0]['properties'] and actual['geometry']==features[0]['geometry'], 'readback mismatch'
+                    if action == 'delete':
+                        if actual is not None:
+                            raise RuntimeError('deleted feature remains')
+                    elif actual['properties'] != features[0]['properties'] or actual['geometry'] != features[0]['geometry']:
+                        raise RuntimeError('readback mismatch')
                 cycles+=1
         except Exception as error: errors.append(type(error).__name__+': '+str(error))
         return timings,errors,cycles

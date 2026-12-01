@@ -9,6 +9,94 @@ use uuid::Uuid;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn a_future_open_workspace_version_is_not_a_permanent_publication_fence() -> TestResult {
+    let f = Fixture::new()?;
+    let w = f.ws(&f.alice);
+    let request = json!({"workspace":w,"expected_workspace_version":1,"request_id":Uuid::new_v4().to_string(),"message":"future version"});
+    let early = f.call(&f.alice, "publish", request.clone()).unwrap_err();
+    assert_eq!(early.status, 409);
+    assert_eq!(early.body["error"]["code"], "conflict");
+    f.save(&f.alice, &w, 0, json!({"value":1}), Value::Null)?;
+    let receipt = f.call(&f.alice, "publish", request.clone())?;
+    assert_eq!(receipt["version"], 2);
+    assert_eq!(receipt, f.call(&f.alice, "publish", request)?);
+    let closed = f.call(&f.alice, "publish", json!({"workspace":w,"expected_workspace_version":10,"request_id":Uuid::new_v4().to_string(),"message":"closed"})).unwrap_err();
+    assert_eq!(closed.body["error"]["code"], "workspace_version_conflict");
+    Ok(())
+}
+
+#[test]
+fn edit_context_preserves_raw_drafts_and_distinguishes_deleted_from_untouched() -> TestResult {
+    let f = Fixture::new()?;
+    let seed = f.ws(&f.alice);
+    let remove = |workspace: &str, version: i64| {
+        f.call(&f.alice, "save", json!({"workspace":workspace,"expected_workspace_version":version,"edits":[{"dataset":f.d,"feature_id":"one","feature":null}]}))
+    };
+    // No base and no draft: deleting a missing feature must remain a no-op delta.
+    assert_eq!(remove(&seed, 0)?["changes"], 0);
+    let hidden = geoledger_engine::parse_json(
+        br#"{"integer":18446744073709551615,"decimal":0.12345678901234567890123456789}"#,
+    )?;
+    let baseline = json!({"keep":0,"hidden":hidden});
+    f.save(&f.alice, &seed, 1, baseline.clone(), Value::Null)?;
+    f.publish(&f.alice, &seed, 2)?;
+
+    let workspace = f.ws(&f.alice);
+    let schema = |version: i64, edits: Value| {
+        f.call(&f.alice, "save", json!({"workspace":workspace,"expected_workspace_version":version,"schema_edits":edits}))
+    };
+    let drop_hidden = json!([{"dataset":f.d,"drop":["hidden"]}]);
+    // An untouched feature borrows hidden values from its original base.
+    f.call(&f.alice, "save", json!({"workspace":workspace,"expected_workspace_version":0,"schema_edits":drop_hidden,"edits":[f.edit("one",json!({"keep":1}),Value::Null)]}))?;
+    assert!(
+        f.get(&f.alice, Some(&workspace))["properties"]
+            .get("hidden")
+            .is_none()
+    );
+    schema(1, json!([]))?;
+    assert_eq!(
+        f.get(&f.alice, Some(&workspace))["properties"]["hidden"],
+        hidden
+    );
+
+    // A later projected save must retain the raw draft value, not replace it with the base.
+    let edited_hidden = json!({"integer":9007199254740993_u64,"source":"draft"});
+    f.save(
+        &f.alice,
+        &workspace,
+        2,
+        json!({"keep":2,"hidden":edited_hidden}),
+        Value::Null,
+    )?;
+    schema(3, drop_hidden.clone())?;
+    f.save(&f.alice, &workspace, 4, json!({"keep":3}), Value::Null)?;
+    schema(5, json!([]))?;
+    assert_eq!(
+        f.get(&f.alice, Some(&workspace))["properties"]["hidden"],
+        edited_hidden
+    );
+
+    // A deletion is an existing draft: recreating under a drop must not revive base values.
+    remove(&workspace, 6)?;
+    schema(7, drop_hidden)?;
+    f.save(&f.alice, &workspace, 8, json!({"keep":4}), Value::Null)?;
+    schema(9, json!([]))?;
+    assert_eq!(
+        f.get(&f.alice, Some(&workspace))["properties"],
+        json!({"keep":4})
+    );
+
+    // Restoring the exact base removes the unpinned delta, including its large JSON numbers.
+    assert_eq!(
+        f.save(&f.alice, &workspace, 10, baseline.clone(), Value::Null)?["changes"],
+        0
+    );
+    assert_eq!(f.get(&f.alice, Some(&workspace))["properties"], baseline);
+    assert_eq!(f.publish(&f.alice, &workspace, 11)?["changes"], 0);
+    Ok(())
+}
+
+#[test]
 fn large_feature_save_publish_merge_and_history_have_no_16k_limit() -> TestResult {
     let f = Fixture::new()?;
     let seed = f.ws(&f.alice);
@@ -465,8 +553,8 @@ impl Fixture {
             Storage::Sqlite(dir.path().join("geoledger.db"))
         };
         let app = Application::new(storage);
-        app.migrate()?;
-        app.migrate()?;
+        app.initialize()?;
+        app.initialize()?;
         let alice = Uuid::new_v4().to_string();
         let bob = Uuid::new_v4().to_string();
         let viewer = Uuid::new_v4().to_string();
@@ -2132,6 +2220,208 @@ fn buffered_saves_preserve_values_and_rollback_flushed_batches() -> TestResult {
             0
         );
     }
+    Ok(())
+}
+
+#[test]
+fn save_schema_cache_follows_dataset_intent_and_request_changes() -> TestResult {
+    let f = Fixture::new()?;
+    let second = f.call(
+        &f.alice,
+        "create_dataset",
+        json!({"name":"second schema","geometry_type":"point"}),
+    )?["dataset"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let datasets = [&f.d, &second];
+    let edit = |dataset: &str, key: &str, properties: Value| {
+        let mut edit = f.edit(key, properties, point(1., 2.));
+        edit["dataset"] = json!(dataset);
+        edit
+    };
+    let mut seed_edits = Vec::new();
+    let mut edits = Vec::new();
+    for i in 0..3 {
+        for (index, dataset) in datasets.iter().enumerate() {
+            let key = format!("row-{i}");
+            seed_edits.push(edit(dataset, &key, json!({"keep":"before","retired":format!("hidden-{index}-{i}"),"exact":9007199254740993_i64})));
+            let shared = if index == 0 {
+                json!(i)
+            } else {
+                json!(format!("text-{i}"))
+            };
+            edits.push(edit(
+                dataset,
+                &key,
+                json!({"keep":"after","shared":shared,"exact":9007199254740993_i64}),
+            ));
+        }
+    }
+    let seed = f.ws(&f.alice);
+    f.call(
+        &f.alice,
+        "save",
+        json!({"workspace":seed,"expected_workspace_version":0,"edits":seed_edits}),
+    )?;
+    f.publish(&f.alice, &seed, 1)?;
+    let w = f.ws(&f.alice);
+    let schemas = datasets.iter().zip(["integer", "string"]).map(|(dataset,kind)| json!({"dataset":dataset,"drop":["retired"],"add":[{"name":"shared","type":kind}]})).collect::<Vec<_>>();
+    assert_eq!(
+        f.call(&f.alice, "save", json!({"workspace":w,"expected_workspace_version":0,"schema_edits":schemas,"edits":edits}))?["changes"],
+        8
+    );
+    for (index, dataset) in datasets.iter().enumerate() {
+        let features = f.call(
+            &f.alice,
+            "features",
+            json!({"workspace":w,"dataset":dataset}),
+        )?;
+        for (i, feature) in features["features"].as_array().unwrap().iter().enumerate() {
+            assert_eq!(
+                feature["properties"]["shared"],
+                edits[i * 2 + index]["feature"]["properties"]["shared"]
+            );
+            assert!(feature["properties"].get("retired").is_none());
+            assert_eq!(feature["properties"]["exact"], json!(9007199254740993_i64));
+            assert_eq!(feature["geometry"], point(1., 2.));
+        }
+    }
+    // Clearing intent in a later request restores hidden originals and removes temporary fields.
+    f.call(
+        &f.alice,
+        "save",
+        json!({"workspace":w,"expected_workspace_version":1,"schema_edits":[]}),
+    )?;
+    for (index, dataset) in datasets.iter().enumerate() {
+        let features = f.call(
+            &f.alice,
+            "features",
+            json!({"workspace":w,"dataset":dataset}),
+        )?;
+        for (i, feature) in features["features"].as_array().unwrap().iter().enumerate() {
+            let mut expected = seed_edits[i * 2 + index]["feature"].clone();
+            expected["properties"]["keep"] = json!("after");
+            assert_eq!(*feature, expected);
+        }
+    }
+    // Reuse the same field name with a different type; the other dataset is dynamic again.
+    let changed = vec![
+        edit(
+            &f.d,
+            "row-0",
+            json!({"keep":"next","exact":9007199254740993_i64,"shared":true}),
+        ),
+        edit(
+            &second,
+            "row-0",
+            json!({"free":"allowed without a definition"}),
+        ),
+    ];
+    assert_eq!(
+        f.call(&f.alice, "save", json!({"workspace":w,"expected_workspace_version":2,"schema_edits":[{"dataset":f.d,"drop":["retired"],"add":[{"name":"shared","type":"boolean"}]}],"edits":changed}))?["changes"],
+        7
+    );
+    for edit in changed {
+        let feature = f.call(
+            &f.alice,
+            "features",
+            json!({"workspace":w,"dataset":edit["dataset"],"feature_id":"row-0"}),
+        )?;
+        assert_eq!(feature["properties"], edit["feature"]["properties"]);
+        assert_eq!(feature["geometry"], edit["feature"]["geometry"]);
+        assert_eq!(feature["workspace_version"], 3);
+    }
+    Ok(())
+}
+
+#[test]
+fn save_schema_cache_preserves_base_revision_and_late_failure_rollback() -> TestResult {
+    let f = Fixture::new()?;
+    let seed = f.ws(&f.alice);
+    f.save(
+        &f.alice,
+        &seed,
+        0,
+        json!({"keep":"baseline","retired":"hidden"}),
+        Value::Null,
+    )?;
+    f.publish(&f.alice, &seed, 1)?;
+    let old = f.ws(&f.alice);
+    let schema = f.ws(&f.alice);
+    f.call(&f.alice, "save", json!({"workspace":schema,"expected_workspace_version":0,"schema_edits":[{"dataset":f.d,"add":[{"name":"shared","type":"integer"}]}]}))?;
+    f.publish(&f.alice, &schema, 1)?;
+    let w = f.ws(&f.alice);
+    let schema_query = json!({"workspace":w,"dataset":f.d});
+    let before_schema = f.call(&f.alice, "schema", schema_query.clone())?;
+    let before_features = f.call(&f.alice, "features", schema_query.clone())?;
+    let before_audit = f.call(&f.alice, "audit", json!({}))?;
+    let edits = (0..40)
+        .map(|i| {
+            f.edit(
+                &format!("batch-{i:02}"),
+                json!({"keep":"edit","shared":i,"marker":true}),
+                Value::Null,
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut request = json!({"workspace":w,"expected_workspace_version":0,"schema_edits":[{"dataset":f.d,"drop":["retired"],"add":[{"name":"marker","type":"boolean"}]}],"edits":edits});
+    request["edits"][39]["feature"]["properties"]["shared"] =
+        json!("wrong type after a flushed batch");
+    assert_eq!(
+        f.call(&f.alice, "save", request.clone())
+            .unwrap_err()
+            .status,
+        400
+    );
+    assert_eq!(
+        f.call(&f.alice, "get_workspace", json!({"workspace":w}))?["version"],
+        0
+    );
+    assert_eq!(
+        f.call(&f.alice, "schema", schema_query.clone())?,
+        before_schema
+    );
+    assert_eq!(
+        f.call(&f.alice, "features", schema_query.clone())?,
+        before_features
+    );
+    assert_eq!(f.call(&f.alice, "audit", json!({}))?, before_audit);
+    let diff = f.call(&f.alice, "diff", json!({"workspace":w}))?;
+    assert_eq!(diff["changes"], json!([]));
+    assert_eq!(diff["schema_changes"], json!([]));
+    request["edits"][39]["feature"]["properties"]["shared"] = json!(39);
+    assert_eq!(f.call(&f.alice, "save", request)?["changes"], 41);
+    let saved = f.call(
+        &f.alice,
+        "features",
+        json!({"workspace":w,"dataset":f.d,"feature_id":"batch-39"}),
+    )?;
+    assert_eq!(saved["properties"], edits[39]["feature"]["properties"]);
+    // Alternating requests must use each workspace's own base, even after HEAD changes.
+    f.save(&f.alice, &old, 0, json!({"outside":true}), Value::Null)?;
+    let current = f.ws(&f.alice);
+    assert_eq!(
+        f.save(&f.alice, &current, 0, json!({"outside":true}), Value::Null)
+            .unwrap_err()
+            .status,
+        400
+    );
+    f.save(
+        &f.alice,
+        &current,
+        0,
+        json!({"keep":"valid","retired":"still editable","shared":7}),
+        Value::Null,
+    )?;
+    assert_eq!(
+        f.get(&f.alice, Some(&current))["properties"]["retired"],
+        "still editable"
+    );
+    assert_eq!(
+        f.get(&f.alice, Some(&old))["properties"],
+        json!({"outside":true})
+    );
     Ok(())
 }
 

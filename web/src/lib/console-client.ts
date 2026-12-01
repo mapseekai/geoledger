@@ -1,4 +1,5 @@
-import { httpCode, uncertainStatus } from "./http-status";
+import { invalidVersionProof, matchesPublicationReceipt } from "./publication";
+import { errorEnvelope, httpCode, uncertainStatus } from "./http-status";
 import type { Client, Edit, WorkspaceInfo } from "@geoledger/client";
 import { stringifyJson, GeoLedgerError } from "@geoledger/client";
 import { parseLosslessJson } from "./conflicts";
@@ -84,29 +85,46 @@ async function request<T>(
   );
   const raw = await response.text();
   if (!response.ok) {
-    let value: Record<string, unknown> = {};
+    let value: unknown;
     try {
-      const parsed = decode(parseLosslessJson(raw));
-      if (parsed && typeof parsed === "object")
-        value = parsed as Record<string, unknown>;
+      value = parseLosslessJson(raw);
     } catch {
       // Proxies may reject admission with a plain-text response.
     }
-    const detail =
-      value.error && typeof value.error === "object"
-        ? (value.error as Record<string, unknown>)
-        : value;
+    const { body, detail } = errorEnvelope(value);
+    const { code, message, request_id: requestId, conflicts } = detail;
+    const currentDetail =
+      typeof code === "string" &&
+      code.trim() !== "" &&
+      typeof message === "string";
+    if (body.conflicts !== undefined && !currentDetail)
+      throw new GeoLedgerError(
+        "invalid_response",
+        "Invalid business response",
+        undefined,
+        undefined,
+        true,
+      );
     throw Object.assign(
       new GeoLedgerError(
-        String(detail.code ?? httpCode(response.status)),
-        String(
-          detail.message ??
-            (typeof value.error === "string" ? value.error : "请求失败"),
-        ),
-        response.headers.get("x-request-id") ??
-          (typeof detail.requestId === "string" ? detail.requestId : undefined),
-        value.conflicts === undefined ? undefined : decodeConflicts(value),
-        uncertainStatus(response.status),
+        currentDetail ? code : httpCode(response.status),
+        currentDetail ? message : "请求失败",
+        response.headers.get("x-request-id") ||
+          (currentDetail && typeof requestId === "string"
+            ? requestId
+            : undefined),
+        currentDetail && body.conflicts !== undefined
+          ? decodeConflicts(decode(body))
+          : undefined,
+        uncertainStatus(response.status) ||
+          (response.status === 409 && !currentDetail) ||
+          invalidVersionProof(
+            response.status,
+            code,
+            message,
+            requestId,
+            body.conflicts === undefined ? conflicts : body.conflicts,
+          ),
       ),
       { status: response.status },
     );
@@ -194,6 +212,22 @@ export function consoleClient(sid: string): ConsoleClient {
     const value = await request<
       Record<string, unknown> | Record<string, unknown>[]
     >("api", op, snake(input), sid, true);
+    if (
+      op === "publish" &&
+      !matchesPublicationReceipt(
+        value,
+        input.workspace,
+        input.expectedWorkspaceVersion,
+      )
+    ) {
+      throw new GeoLedgerError(
+        "invalid_response",
+        "Invalid publication receipt",
+        undefined,
+        undefined,
+        true,
+      );
+    }
     if (op === "features" && !Array.isArray(value)) {
       if (value.type === "Feature") {
         const { crs, revision, workspaceVersion, ...feature } = value;

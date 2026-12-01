@@ -6,7 +6,7 @@ export type ChangeFeature = JsonObject & {
   properties?: JsonObject | null;
   geometry?: unknown;
 };
-export type ChangeKind = "added" | "modified" | "deleted";
+export type ChangeKind = "added" | "modified" | "deleted" | "absent";
 export type ParsedChange = {
   cursor: string;
   dataset: string;
@@ -17,22 +17,33 @@ export type ParsedChange = {
 };
 /** Workspace diffs carry base/draft; published commits carry before/after. */
 export function parseChange(cursor: string, raw: string): ParsedChange {
-  const value = parseLosslessJson(raw) as JsonObject;
-  const pick = (a: string, b: string) =>
-    ((value[a] ?? value[b] ?? null) as ChangeFeature | null) || null;
-  const before =
-    "before" in value || "after" in value
-      ? pick("before", "base")
-      : pick("base", "before");
-  const after =
-    "before" in value || "after" in value
-      ? pick("after", "draft")
-      : pick("draft", "after");
+  const value = parseLosslessJson(raw) as JsonObject | null;
+  if (
+    !value ||
+    typeof value.dataset !== "string" ||
+    typeof value.featureId !== "string"
+  )
+    throw new Error("要素变更格式无效。");
+  const workspaceDiff = Object.hasOwn(value, "base");
+  const before = (workspaceDiff ? value.base : value.before) as
+    ChangeFeature | null | undefined;
+  const after = (workspaceDiff ? value.draft : value.after) as
+    ChangeFeature | null | undefined;
+  if (before === undefined || after === undefined)
+    throw new Error("要素变更缺少对比数据。");
+  const kind =
+    before === null
+      ? after === null
+        ? "absent"
+        : "added"
+      : after === null
+        ? "deleted"
+        : "modified";
   return {
     cursor,
-    dataset: String(value.dataset ?? ""),
-    featureId: String(value.featureId ?? value.feature_id ?? ""),
-    kind: !before ? "added" : !after ? "deleted" : "modified",
+    dataset: value.dataset,
+    featureId: value.featureId,
+    kind,
     before,
     after,
   };
@@ -66,9 +77,8 @@ export function diffRows(change: ParsedChange): DiffRow[] {
     hasBefore: !!change.before,
     hasAfter: !!change.after,
     changed:
-      !change.before ||
-      !change.after ||
-      !same(change.before.geometry, change.after.geometry),
+      !!change.before !== !!change.after ||
+      !same(change.before?.geometry, change.after?.geometry),
     geometry: true,
   };
   return [

@@ -60,6 +60,7 @@ type Preflight = {
   head?: string;
   summary?: ChangeSummary;
   conflicts?: number;
+  hasDraftRows?: boolean;
 };
 
 export function PublishDialog({
@@ -104,22 +105,41 @@ export function PublishDialog({
         call<ChangeSummary>({ action: "workspaceSummary", project, workspace }),
       ),
     ]);
-    const conflicts =
+    const [conflicts, diff] =
       ws?.status === "open"
-        ? await settle(
-            call<Conflicts>({
-              action: "conflicts",
-              project,
-              workspace,
-              limit: 1,
-            }),
-          )
-        : undefined;
+        ? await Promise.all([
+            settle(
+              call<Conflicts>({
+                action: "conflicts",
+                project,
+                workspace,
+                limit: 1,
+              }),
+            ),
+            // A resolution can leave both baseline sides empty and still delete from HEAD.
+            summary && !hasFeatureChanges(summary.total)
+              ? settle(
+                  call<Changes>({
+                    action: "diff",
+                    project,
+                    workspace,
+                    limit: 1,
+                  }),
+                )
+              : undefined,
+          ])
+        : [undefined, undefined];
     setInfo({
       workspace: ws,
       head: conflicts?.head ?? proj?.head,
       summary,
       conflicts: conflicts ? Number(conflicts.total) : undefined,
+      hasDraftRows:
+        diff &&
+        summary?.version !== undefined &&
+        diff.version === summary.version
+          ? diff.changes.length > 0
+          : undefined,
     });
     setChecking(false);
   }, [project, workspace]);
@@ -128,10 +148,13 @@ export function PublishDialog({
   }, [preflight, recheck]);
 
   const total = info?.summary?.total;
-  const empty = isEmptySummary(info?.summary);
-  const featureChanges = hasFeatureChanges(total);
+  const zeroSummary = isEmptySummary(info?.summary);
+  const empty = zeroSummary && info?.hasDraftRows === false;
+  const needsDraftCheck = zeroSummary && info?.hasDraftRows === undefined;
+  const featureChanges =
+    hasFeatureChanges(total) || info?.hasDraftRows === true;
   const conflicts = info?.conflicts ?? 0;
-  const blocked = !pending && (conflicts > 0 || empty);
+  const blocked = !pending && (conflicts > 0 || empty || needsDraftCheck);
   const base = info?.workspace?.baseRevision;
   const head = info?.head;
   const target = head !== undefined ? `r${BigInt(head) + 1n}` : undefined;
@@ -157,7 +180,12 @@ export function PublishDialog({
       } catch (error) {
         if (
           error instanceof ApiError &&
-          releasePublication(error.status, error.uncertain, !!pending)
+          releasePublication(
+            error.status,
+            error.uncertain,
+            !!pending,
+            error.code,
+          )
         ) {
           sessionStorage.removeItem("gl.publication");
           setPending(undefined);
@@ -322,6 +350,12 @@ export function PublishDialog({
           )}
           {empty && !pending && (
             <Notice tone="muted">没有待发布的要素或字段变更</Notice>
+          )}
+          {needsDraftCheck && !pending && !checking && (
+            <ErrorBox
+              message="无法确认工作区变更，请重试检查。"
+              retry={() => setRecheck((n) => n + 1)}
+            />
           )}
           {info?.summary && info.summary.datasets.length > 0 && (
             <ul className="dataset-stats" aria-label="按数据集统计要素变更">

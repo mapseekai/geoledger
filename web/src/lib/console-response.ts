@@ -115,7 +115,13 @@ export function validateBusinessResponse(
       const entry = object(item);
       if (operation === "history") integer(entry.revision);
       else if (operation === "audit") integer(entry.id);
-      else text(entry.cursor);
+      else {
+        text(entry.cursor);
+        text(entry.dataset);
+        text(entry.featureId);
+        nullableFeature(entry[operation === "diff" ? "base" : "before"]);
+        nullableFeature(entry[operation === "diff" ? "draft" : "after"]);
+      }
     }
     // HTTP sends null at the snapshot end; SDK/BFF models omit the optional key.
     // Missing metadata is a contract error, not an older-protocol fallback.

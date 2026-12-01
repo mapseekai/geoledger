@@ -4,6 +4,51 @@
 
 发布时把 `Unreleased` 改为版本号与日期（与 `Cargo.toml`、`sdk/ts/package.json`、`sdk/python/pyproject.toml` 一致），发布流程从对应段落生成 Release 说明。
 
+## [0.4.0-alpha.1] - 2026-11-18
+
+### Breaking
+
+- Rust SDK 只保留 `Client::connect(endpoint, api_key, ConnectOptions)`，消息限制并入 options，双向默认各 64 MiB；删除为旧调用方式保留的连接入口与无限默认。所有示例、CLI 和仓库调用者同步迁移。
+- Rust SDK/CLI 的动态 JSON、认证请求和 HTTP `info` 严格按当前操作定义解析，拒绝未知字段、缺少必需值和错误类型。API Key 到期时间拒绝闰秒 `:60`，继续标准化为 UTC 毫秒，拒绝标准化后不再处于未来的值，并保留省略/显式 null 的区别。
+- 源表 CHECK、NOT NULL、外键与数值范围明确拒绝使用 `publication_attempt_rejected` + HTTP 400 / gRPC InvalidArgument；低层与工作区调用对本次失败直接返回 `uncertain=false`。已有未知发布的原始 intent 仍按恢复合同保留。
+- 已有未知发布仅在成功回执或可信的 `workspace_version_conflict` 后结案；普通/合并冲突、裸 409/Aborted 与其他错误保留原 intent，防止迟到原请求提交后失去恢复状态。独立当前句柄可通过原子草稿版本推进协助确认旧请求。
+- 错误契约统一为当前结构化 envelope 和 `deadline_exceeded` 业务码；移除旧错误 JSON 形状与别名。没有业务详情的 gRPC OutOfRange 在四语言 SDK 中统一为资源限制及不确定结果。
+- Rust 嵌入 API 使用 `Application::initialize()`；自定义 backend 的 `feature_exists` 必须显式实现键探测。工作区编辑返回 `EditContext`/`DraftState`，schema 仓储方法必须实现，SQL 驱动细节收回内部。`Service` 的限制在构造时设置，移除运行中的 `with_limits`；SDK Error 使用构造器，诊断源不再允许外部 struct literal 初始化。
+- Rust 最低版本提高到 1.89，以采用修复的 rusqlite / SQLite 绑定。完整调用方迁移见 [0.4 迁移说明](docs/migration-0.4.md)。
+
+### Changed
+
+- 删除 alpha.4 源码恢复与 alpha.7 SDK 补发的一次性 workflow/jobs、脚本、专属测试和对应例外；普通 tag 发布、通用 source-release / release-resume 及历史镜像审计保留。
+- chrono 替换为 time，认证时间继续使用统一 UTC 毫秒表示；密码继续验证当前 Argon2id PHC，随机盐与参数不变。
+- gRPC 包仍为 `geoledger.v1`，HTTP 入口仍为 `/api/v1`，存储格式仍为 19；服务端、SDK、CLI 和 Web 按同一发布版本升级。
+
+### Security
+
+- 定向更新 rusqlite / libsqlite3-sys、pulldown-cmark、rustix、Next.js 与 Go 工具链补丁，移除已停止维护的 chrono；保持依赖审计门禁与现有告警策略。
+
+## [0.3.0-alpha.9] - 2026-11-01
+
+### Fixed
+
+- Web 控制台保存或刷新工作区后，同步更新数据来源选择器及其列表中的草稿版本，避免显示过期版本。
+
+### Changed
+
+- 协议仍为 geoledger/v1，存储格式仍为 19，现有格式 19 数据库可继续使用。
+
+## [0.3.0-alpha.8] - 2026-10-30
+
+### Changed
+
+- 保存请求按数据集缓存有效字段定义，复用草稿与基础状态的读取，减少重复 SQL 查询；保留字段意图、乐观版本和原子回滚语义。
+- 更新 Argon2、rcgen、react-day-picker 及 RPC 构建依赖 pulldown-cmark。密码校验继续接受既有 Argon2id PHC，保留原参数、随机盐长度与输出长度；TLS 测试适配新的签发接口。
+- 协议仍为 `geoledger/v1`，存储格式仍为 19，公共 SDK API 不变；现有格式 19 数据库可继续使用。
+
+### Fixed
+
+- PostGIS 正常回滚得到确认后复用健康连接；回滚失败、超时或异常退出时继续淘汰不安全连接，避免常规业务错误持续消耗连接池。
+- 日历月份下拉框遵循显式 locale、dateLib 与时区，并保留调用方格式化覆盖。
+
 ## [0.3.0-alpha.7] - 2026-10-26
 
 ### Breaking

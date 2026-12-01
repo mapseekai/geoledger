@@ -1,6 +1,7 @@
 """Supervisor checks using short-lived dummy processes, not the user's services."""
 import os
 import io
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -8,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
-from benchmark import failure_tail, host_snapshot, monitor, native_leaks, ports, register_table, stop
+from benchmark import failure_tail, host_snapshot, monitor, native_leaks, ports, register_table, stop, write_postgres_resources
 
 
 class HostTelemetryTests(unittest.TestCase):
@@ -57,6 +58,24 @@ class HostTelemetryTests(unittest.TestCase):
                     self.assertEqual(samples[-1]["server_cpu_percent_average"], 12.5)
                 else:
                     self.assertNotIn("server_cpu_percent_average", samples[-1])
+
+
+class PostgisResourcesTests(unittest.TestCase):
+    def test_writes_only_complete_docker_stats_objects(self):
+        stream = BytesIO(
+            b'\x1b[2J\x1b[H{"CPUPerc":"0.10%"}\n'
+            b'notice from Docker\nnull\n'
+            b'\x1b[2J\x1b[H{"CPUPerc":"0.20%"}\r\n'
+            b'{"CPUPerc":'
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "postgres-resources.jsonl"
+            write_postgres_resources(stream, path)
+            self.assertEqual(
+                [json.loads(line) for line in path.read_text().splitlines()],
+                [{"CPUPerc": "0.10%"}, {"CPUPerc": "0.20%"}],
+            )
+        self.assertTrue(stream.closed)
 
 
 class FailureEvidenceTests(unittest.TestCase):
