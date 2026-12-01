@@ -4,13 +4,87 @@ import math
 import os
 import re
 import sqlite3
+import subprocess
 from pathlib import Path
 import tempfile
+import textwrap
 import unittest
 
 from benchmark_incremental import (collection, rows, self_test_source_crud, check_results,
     compact, fixture_crs, postgis_srid, postgis_seed_sql, shift_geometry, sqlite_seed,
     check_storage_format, STORAGE_FORMAT, INTERNAL_SRID)
+
+
+class NightlyIsolationTests(unittest.TestCase):
+    def setUp(self):
+        self.workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/nightly.yml").read_text()
+        self.cleanup = self.workflow.split("      - name: Stop completed capacity and HTTP database\n", 1)[1].split("      - name: Incremental CRUD soak", 1)[0]
+        self.script = textwrap.dedent(self.cleanup.split("        run: |\n", 1)[1])
+        self.image = re.search(r"        image: (\S+)", self.workflow)[1]
+        self.container = "a" * 64
+
+    def run_cleanup(self, **overrides):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            docker = root / "docker"
+            docker.write_text('''#!/bin/bash
+printf '%s\\n' "$*" >> "$DOCKER_CALLS"
+case "$1" in
+  inspect)
+    [[ ${FAIL_INSPECT:-0} == 0 ]] || exit 9
+    printf '%s %s\\n' "$INSPECT_ID" "$INSPECT_IMAGE";;
+  stop) exit "${FAIL_STOP:-0}";;
+  *) exit 99;;
+esac
+''')
+            docker.chmod(0o700)
+            env = dict(os.environ, PATH=str(root) + os.pathsep + os.defpath,
+                       POSTGIS_SERVICE_ID=self.container, POSTGIS_SERVICE_IMAGE=self.image,
+                       INSPECT_ID=self.container, INSPECT_IMAGE=self.image,
+                       DOCKER_CALLS=str(root / "calls"), RUNNER_TEMP=str(root), FAIL_INSPECT="0", FAIL_STOP="0")
+            env.update(overrides)
+            result = subprocess.run(["/bin/bash", "-c", self.script], env=env,
+                                    capture_output=True, text=True, timeout=5)
+            calls = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
+            receipt = json.loads((root / "nightly-postgis-cleanup.json").read_text()) if (root / "nightly-postgis-cleanup.json").exists() else None
+        return result, calls, receipt
+
+    def test_only_the_owned_database_is_stopped_and_receipted(self):
+        result, calls, receipt = self.run_cleanup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, [f"inspect --format {{{{.Id}}}} {{{{.Config.Image}}}} {self.container}",
+                                 f"stop --timeout 30 {self.container}"])
+        self.assertEqual(receipt, {"stopped": True, "container_id": self.container})
+
+    def test_missing_or_unscoped_id_never_calls_docker(self):
+        for value in ("", "--all", "short-id", self.container + " " + "b" * 64):
+            with self.subTest(value=value):
+                result, calls, receipt = self.run_cleanup(POSTGIS_SERVICE_ID=value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, [])
+                self.assertIsNone(receipt)
+
+    def test_identity_inspect_and_stop_failures_block_the_next_phase(self):
+        for overrides in ({"INSPECT_ID": "b" * 64}, {"INSPECT_IMAGE": "other-image"},
+                          {"FAIL_INSPECT": "1"}, {"FAIL_STOP": "7"}):
+            with self.subTest(overrides=overrides):
+                result, calls, receipt = self.run_cleanup(**overrides)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(receipt)
+                self.assertEqual(len(calls), 2 if "FAIL_STOP" in overrides else 1)
+
+    def test_workflow_preserves_load_gates_and_scopes_cleanup_to_the_job_service(self):
+        self.assertIn("POSTGIS_SERVICE_ID: ${{ job.services.postgis.id }}", self.cleanup)
+        self.assertIn("POSTGIS_SERVICE_IMAGE: " + self.image, self.cleanup)
+        self.assertNotIn("continue-on-error", self.cleanup)
+        self.assertLess(self.workflow.index("      - name: Load (PostGIS)"), self.workflow.index("      - name: Stop completed"))
+        self.assertLess(self.workflow.index("      - name: Stop completed"), self.workflow.index("      - name: Incremental CRUD"))
+        self.assertIn("--rounds 10 --load-seconds 300 --load-workers 20", self.workflow)
+        self.assertIn("for backend in sqlite postgis", self.workflow)
+        for artifact in ("environment.json", "postgres-resources.jsonl", "nightly-postgis-cleanup.json", "*memory.jsonl"):
+            self.assertIn(artifact, self.workflow)
+        load = Path(__file__).with_name("load-incremental.py").read_text()
+        self.assertIn("--p95-ms',type=float,default=5000", load)
 
 
 class FixtureTests(unittest.TestCase):
@@ -222,6 +296,25 @@ class SpatialiteSeedTests(unittest.TestCase):
 
 
 class SoakSummaryTests(unittest.TestCase):
+    def test_nonfinite_latency_still_fails_the_gate(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('soak', Path(__file__).with_name('load-incremental.py'))
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        summary, passed = module.statistics({'publish': [float('nan')]}, 5000)
+        self.assertFalse(passed)
+        self.assertIn('publish', module.failed_latency_gates(summary, 5000))
+
+    def test_failed_gates_exclude_slow_totals_and_keep_batch_publications(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('soak', Path(__file__).with_name('load-incremental.py'))
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        summary, passed = module.statistics({'publish': [4520], 'add/500/publish': [6240],
+            'modify/500/publish': [6239], 'delete/500/publish': [4520],
+            'delete/500/total': [8466], 'save': [5000]}, 5000)
+        self.assertFalse(passed)
+        self.assertEqual(set(module.failed_latency_gates(summary, 5000)),
+                         {'add/500/publish', 'modify/500/publish'})
+
     def test_tail_percentiles(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('soak', Path(__file__).with_name('load-incremental.py'))

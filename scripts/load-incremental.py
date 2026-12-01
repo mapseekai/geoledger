@@ -16,9 +16,14 @@ def percentile(values, fraction):
     return sorted(values)[max(0, math.ceil(len(values)*fraction)-1)] if values else None
 
 
+def failed_latency_gates(summary, limit):
+    return {op: value for op, value in summary.items()
+            if op.rsplit('/', 1)[-1] in ('save', 'publish', 'replay') and not (value['p95_ms'] <= limit)}
+
+
 def statistics(samples, limit):
     summary = {op: {'count': len(v), 'p95_ms': percentile(v, .95), 'p99_ms': percentile(v, .99), 'max_ms': max(v)} for op, v in samples.items()}
-    passed = all(v['p95_ms'] <= limit for op, v in summary.items() if op.rsplit('/', 1)[-1] in ('save', 'publish', 'replay'))
+    passed = not failed_latency_gates(summary, limit)
     return summary, passed
 
 
@@ -88,7 +93,7 @@ def main():
         for op,values in timings.items():samples.setdefault(op,[]).extend(values)
     summary, latency_passed = statistics(samples, a.p95_ms)
     passed=not errors and all(count>=1 for _,_,count in results) and latency_passed
-    a.output.write_text(json.dumps({'passed':passed,'workers':a.workers,'seconds':a.seconds,'cycles':cycles,'operations':summary,'errors':errors,'p95_limit_ms':a.p95_ms},indent=2))
+    a.output.write_text(json.dumps({'passed':passed,'workers':a.workers,'seconds':a.seconds,'cycles':cycles,'operations':summary,'errors':errors,'p95_limit_ms':a.p95_ms,'failed_latency_gates':failed_latency_gates(summary, a.p95_ms)},indent=2))
     if not passed:raise SystemExit('incremental soak failed; inspect report')
 
 if __name__=='__main__':main()

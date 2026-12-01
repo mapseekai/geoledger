@@ -106,6 +106,10 @@ Python 环境需安装 Playwright。客户端通过创建数据集对话框选�
 
 监督脚本默认将 RPC 和服务操作期限设为 600 秒，单项客户端总期限为 1200 秒；这些值保存在 `environment.json`。每 0.5 秒采样服务与客户端 RSS，单进程超过 4096 MiB 时停止该项测试。RSS 采样用于观察内存规模和趋势；Miri、模糊测试与原生泄漏检查提供各自覆盖范围内的证据。
 
+Nightly 在容量和 HTTP 检查完成后，核对本 job 的 PostGIS 服务容器完整 ID 与固定镜像引用，然后停止该容器并保留 `nightly-postgis-cleanup.json`。增量夹具随后创建自己的新数据库，使数据库生命周期与发布验收一致；身份校验或停止失败会阻止后续增量负载。
+
+`environment.json` 增加处理器、guest CPU 数量及 runner 镜像元数据。进程采样中的 `*_cpu_percent_average` 是 `ps` 提供的生命周期平均 CPU 使用率；`host` 每两秒更新可用的负载、内存及 Linux 累积 CPU ticks（含 iowait、steal），需用采样差值解释。Nightly 同时保留 `postgres-resources.jsonl`。遥测字段按平台可用性记录，负载与退出码判定保持原规则；`soak.json` 的 `failed_latency_gates` 明确列出保存、首次发布和重放的超限分组，`total` 不参与门限。失败进程的脱敏日志尾部保存在结果中。
+
 使用 release 构建，记录硬件、版本、文件规模、构建摘要、运行参数及错误。测量期间按顺序运行负载，结果用于这台机器上的工作负载比较。生产容量评估还需在目标硬件、网络、数据分布与长时间持续负载下测量。
 
 ## 格式 13 增量编辑实测（2026-10-11）
