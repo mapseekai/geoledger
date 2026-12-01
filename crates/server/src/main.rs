@@ -12,6 +12,24 @@ use std::{
 };
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 mod data;
+
+#[derive(Clone, Copy)]
+enum SustainedRate {
+    Disabled,
+    Configured(f64),
+}
+
+fn parse_sustained_rate(raw: &str) -> Result<SustainedRate, std::num::ParseFloatError> {
+    let rate: f64 = raw.parse()?;
+    let mantissa = raw.split(['e', 'E']).next().unwrap_or(raw);
+    // A nonzero setting can round to zero when parsed as f64.
+    if rate == 0.0 && !mantissa.bytes().any(|digit| matches!(digit, b'1'..=b'9')) {
+        Ok(SustainedRate::Disabled)
+    } else {
+        Ok(SustainedRate::Configured(rate))
+    }
+}
+
 #[derive(Parser)]
 #[command(
     name = "geoledger-server",
@@ -75,13 +93,13 @@ struct Args {
     #[arg(long, env = "GL_DB_LOCK_TIMEOUT_SECS", default_value_t = 10)]
     db_lock_timeout_secs: u64,
     /// Sustained requests per second per authenticated subject (0 disables).
-    #[arg(long, env = "GL_RATE_LIMIT_SUBJECT_RPS", default_value_t = 0.0)]
-    rate_limit_subject_rps: f64,
+    #[arg(long, env = "GL_RATE_LIMIT_SUBJECT_RPS", default_value = "0", value_parser = parse_sustained_rate)]
+    rate_limit_subject_rps: SustainedRate,
     #[arg(long, env = "GL_RATE_LIMIT_SUBJECT_BURST", default_value_t = 50.0)]
     rate_limit_subject_burst: f64,
     /// Sustained requests per second per client IP, checked before authentication (0 disables).
-    #[arg(long, env = "GL_RATE_LIMIT_IP_RPS", default_value_t = 0.0)]
-    rate_limit_ip_rps: f64,
+    #[arg(long, env = "GL_RATE_LIMIT_IP_RPS", default_value = "0", value_parser = parse_sustained_rate)]
+    rate_limit_ip_rps: SustainedRate,
     #[arg(long, env = "GL_RATE_LIMIT_IP_BURST", default_value_t = 100.0)]
     rate_limit_ip_burst: f64,
     /// Take the client IP from the right-most X-Forwarded-For entry (only behind a trusted gateway).
@@ -226,6 +244,16 @@ async fn probe(args: &Args, url: Option<String>) -> Result<(), BoxError> {
         Err(format!("{url} returned {}", response.status()).into())
     }
 }
+fn configured_rate(kind: &str, rate: SustainedRate, burst: f64) -> Result<Option<Rate>, BoxError> {
+    let SustainedRate::Configured(per_second) = rate else {
+        return Ok(None);
+    };
+    Rate::new(per_second, burst).map(Some).ok_or_else(|| {
+        format!("invalid {kind} rate limit: expected a finite positive rate and a finite burst")
+            .into()
+    })
+}
+
 async fn run(args: Args) -> Result<(), BoxError> {
     match args.command {
         Some(Command::Probe { ref url }) => return probe(&args, url.clone()).await,
@@ -249,6 +277,22 @@ async fn run(args: Args) -> Result<(), BoxError> {
     if args.tls_client_ca.is_some() && args.tls_cert.is_none() {
         return Err("GL_TLS_CLIENT_CA requires GL_TLS_CERT and GL_TLS_KEY".into());
     }
+    let (per_subject, per_ip) = if args.command.is_none() {
+        (
+            configured_rate(
+                "subject",
+                args.rate_limit_subject_rps,
+                args.rate_limit_subject_burst,
+            )?,
+            configured_rate(
+                "client IP",
+                args.rate_limit_ip_rps,
+                args.rate_limit_ip_burst,
+            )?,
+        )
+    } else {
+        (None, None)
+    };
     std::fs::create_dir_all(&args.data_dir)?;
     #[cfg(unix)]
     {
@@ -324,8 +368,8 @@ async fn run(args: Args) -> Result<(), BoxError> {
     let limits = Limits {
         max_concurrency: args.max_concurrency.max(1),
         request_timeout: Duration::from_secs(args.request_timeout_secs.max(1)),
-        per_subject: Rate::new(args.rate_limit_subject_rps, args.rate_limit_subject_burst),
-        per_ip: Rate::new(args.rate_limit_ip_rps, args.rate_limit_ip_burst),
+        per_subject,
+        per_ip,
         trust_forwarded_for: args.trust_forwarded_for,
         max_request_bytes: args.max_request_bytes,
         max_response_bytes: args.max_response_bytes,
@@ -605,6 +649,38 @@ async fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rate_limit_config_distinguishes_disabled_from_invalid() -> Result<(), BoxError> {
+        for zero in ["0", "-0.0", "0e-999"] {
+            assert_eq!(
+                configured_rate("subject", parse_sustained_rate(zero)?, 50.0)?,
+                None
+            );
+        }
+        assert_eq!(
+            configured_rate("subject", parse_sustained_rate("2.5")?, 0.25)?,
+            Some(Rate {
+                per_second: 2.5,
+                burst: 1.0,
+            })
+        );
+        for (rate, burst) in [
+            ("-1", 50.0),
+            ("NaN", 50.0),
+            ("inf", 50.0),
+            ("1e-999", 50.0),
+            ("-1e-999", 50.0),
+            ("1", f64::INFINITY),
+        ] {
+            let result = configured_rate("client IP", parse_sustained_rate(rate)?, burst);
+            assert!(
+                matches!(result, Err(error) if error.to_string().contains("client IP rate limit"))
+            );
+        }
+        Ok(())
+    }
+
     fn fixture() -> Result<(tempfile::TempDir, Application), BoxError> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/auth-refactor-server-bootstrap");
