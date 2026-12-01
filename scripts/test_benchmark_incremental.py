@@ -4,9 +4,12 @@ import math
 import os
 import re
 import sqlite3
+import sys
+from io import StringIO
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from benchmark_incremental import (collection, rows, self_test_source_crud, check_results,
     compact, fixture_crs, postgis_srid, postgis_seed_sql, shift_geometry, sqlite_seed,
@@ -240,6 +243,36 @@ class SoakSummaryTests(unittest.TestCase):
         self.assertEqual(summary['publish']['p95_ms'], 6000)
         self.assertEqual(summary['replay']['p95_ms'], 1)
         self.assertFalse(module.statistics({'publish': [1], 'replay': [6000]}, 5000)[1])
+
+    def test_soak_replays_publication_and_reports_a_mismatched_receipt(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('soak', Path(__file__).with_name('load-incremental.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'manifest.json').write_text('{"project":"p","dataset":"d"}')
+            (root / 'feature.jsonl').write_text('{"properties":{},"geometry":null}\n')
+            (root / 'api-key').write_text('test-only')
+            output = root / 'report.json'
+            argv = ['load-incremental.py', '--manifest', str(root / 'manifest.json'),
+                    '--feature', str(root / 'feature.jsonl'), '--output', str(output),
+                    '--workers', '1', '--seconds', '5']
+            env = {'GL_BENCH_DISPOSABLE': '1', 'GL_API_KEY_FILE': str(root / 'api-key'),
+                   'GL_BASE_URL': 'http://127.0.0.1:1'}
+            responses = [StringIO(body) for body in [
+                '{"workspace":"w"}', '{"version":1}', '{"revision":1}', '{"revision":2}',
+            ]]
+            with patch.object(sys, 'argv', argv), patch.dict(os.environ, env), \
+                 patch.object(module.urllib.request, 'urlopen', side_effect=responses) as request, \
+                 self.assertRaisesRegex(SystemExit, 'incremental soak failed'):
+                module.main()
+            self.assertEqual([entry.args[0].full_url.rsplit('/', 1)[-1] for entry in request.call_args_list],
+                             ['create_workspace', 'save', 'publish', 'publish'])
+            report = json.loads(output.read_text())
+            self.assertFalse(report['passed'])
+            self.assertEqual(report['operations']['replay']['count'], 1)
+            self.assertTrue(any('publication replay mismatch' in error for error in report['errors']))
 
 
 class CompletionTests(unittest.TestCase):

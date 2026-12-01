@@ -33,6 +33,7 @@ export const kindLabel: Record<ChangeKind, string> = {
   added: "新增",
   modified: "修改",
   deleted: "删除",
+  absent: "无净变化",
 };
 export function KindBadge({ kind }: { kind: ChangeKind }) {
   return (
@@ -102,7 +103,9 @@ export function ChangeList({
   }, [fetchPage, retry]);
   const counts = useMemo(() => {
     const result = { added: 0, modified: 0, deleted: 0 };
-    for (const row of rows) result[row.kind]++;
+    for (const row of rows) {
+      if (row.kind !== "absent") result[row.kind]++;
+    }
     return result;
   }, [rows]);
   const visible =
@@ -211,9 +214,16 @@ function ChangeDetail({
   beforeLabel: string;
   afterLabel: string;
 }) {
+  const [raw, setRaw] = useState(false);
+  if (change.kind === "absent") {
+    return (
+      <p className="change-detail text-sm text-muted-foreground">
+        {beforeLabel}与{afterLabel}均无此要素。
+      </p>
+    );
+  }
   const rows = diffRows(change);
   const geometry = rows[0];
-  const [raw, setRaw] = useState(false);
   return (
     <div className="change-detail">
       <div className="change-detail-grid">

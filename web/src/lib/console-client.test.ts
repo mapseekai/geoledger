@@ -71,10 +71,32 @@ test("private transport sends only Session header and preserves exact business m
     response = '{"commits":[{"revision":9007199254740993}],"next_after":null}';
     assert.equal((await client.history("p")).nextAfter, undefined);
     response =
-      '{"base_revision":1,"version":2,"changes":[{"cursor":"d/key/1"}],"next_after":"d/key/1"}';
-    assert.equal((await client.diff("p", "w")).nextAfter, "d/key/1");
-    response = '{"revision":1,"changes":[],"next_after":null}';
-    assert.equal((await client.commit("p", 1n)).nextAfter, undefined);
+      '{"base_revision":1,"version":2,"changes":[{"cursor":"d/key/1","dataset":"d","feature_id":"key/1","base":null,"draft":null}],"next_after":"d/key/1"}';
+    const diff = await client.diff("p", "w");
+    assert.equal(diff.nextAfter, "d/key/1");
+    assert.deepEqual(diff.changes[0], {
+      cursor: "d/key/1",
+      dataset: "d",
+      featureId: "key/1",
+      base: null,
+      draft: null,
+    });
+    response =
+      '{"revision":1,"changes":[{"cursor":"d/key/1","dataset":"d","feature_id":"key/1","before":null,"after":{"type":"Feature","id":"key/1","properties":{"exact":9007199254740993},"geometry":null}}],"next_after":null}';
+    const commit = await client.commit("p", 1n);
+    assert.equal(commit.nextAfter, undefined);
+    assert.match(
+      stringifyJson(commit.changes[0].after),
+      /"exact":9007199254740993/,
+    );
+    const invalidChange = (error: unknown) =>
+      error instanceof GeoLedgerError && error.code === "invalid_response";
+    response =
+      '{"base_revision":1,"version":2,"changes":[{"cursor":"d/key/1"}],"next_after":null}';
+    await assert.rejects(client.diff("p", "w"), invalidChange);
+    response =
+      '{"revision":1,"changes":[{"cursor":"d/key/1","dataset":"d","feature_id":"key/1","before":null}],"next_after":null}';
+    await assert.rejects(client.commit("p", 1n), invalidChange);
     response =
       '{"events":[{"id":9007199254740993,"detail":{"next_after":"opaque"}}],"next_after":null}';
     const audit = await client.audit("p");
@@ -515,6 +537,7 @@ test("upstream 409 needs the current error envelope to provide a definite busine
       '{"code":"workspace_version_conflict","message":"old shape"}',
       '{"error":"old shape"}',
       '{"error":{"code":"","message":"empty code"}}',
+      '{"error":{"code":" \\t","message":"blank code"}}',
     ]) {
       globalThis.fetch = async () => new Response(raw, { status: 409 });
       await assert.rejects(
@@ -530,13 +553,14 @@ test("upstream 409 needs the current error envelope to provide a definite busine
     globalThis.fetch = async () =>
       new Response(
         '{"error":{"code":"workspace_version_conflict","message":"workspace version changed","request_id":"request"}}',
-        { status: 409 },
+        { status: 409, headers: { "x-request-id": "" } },
       );
     await assert.rejects(
       consoleClient("test-session").project("p"),
       (error) => {
         assert(error instanceof GeoLedgerError);
         assert.equal(error.code, "workspace_version_conflict");
+        assert.equal(error.requestId, "request");
         assert.equal(error.uncertain, false);
         return true;
       },

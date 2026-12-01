@@ -158,9 +158,9 @@
 
 工作区及版本历史的要素变更统计使用服务端聚合接口，单次请求返回各数据集的新增、删除、修改数量；无需为统计加载全部 GeoJSON 明细。同一页面同时发起的相同统计请求会合并，完成后不长期缓存，以保证刷新时反映数据集重命名与删除。
 
-要素查询参考 [OGC API Features Part 1](https://docs.ogc.org/is/17-069r4/17-069r4.html) 的集合响应与翻页方式：`GET /api/projects/{project}/collections/{dataset}/items` 返回 `application/geo+json`，正文为 `FeatureCollection`，包含真实 `features`、`numberReturned`、`timeStamp` 和 `self`/`next` 链接。控制台使用同一会话鉴权；未登录返回 401。`POST /api/console` 的 `features` 操作也返回同样格式，不再用 `geojson` 字符串包装要素。
+要素查询参考 [OGC API Features Part 1](https://docs.ogc.org/is/17-069r4/17-069r4.html) 的集合响应与翻页方式。`GET /api/projects/{project}/collections/{dataset}/items` 返回 `FeatureCollection`，包含真实 `features`、`numberReturned`、`timeStamp` 和 `self`/`next` 链接。通过 `featureId` 查询已有要素时，返回包含该要素的集合。响应保留数据集的原始坐标。EPSG:4326 数据集返回 `application/geo+json`，其他坐标系返回 `application/json`。请求使用控制台会话鉴权，未登录时返回 401。`POST /api/console` 的 `features` 操作也返回同样的正文和媒体类型。
 
-支持 `limit`（默认 100，1–1000）、`bbox`（WGS84 经度、纬度的四个数）、`after`、`featureId`、`revision`、`workspace`、`workspaceVersion`。后三者及 `after` 是 GeoLedger 扩展；发布数据的翻页链接固定 `revision`，草稿链接固定 `workspaceVersion`，草稿变化返回 409。`revision`/`workspaceVersion` 在正文中为十进制字符串；属性中的大整数仍是 JSON 数字，客户端应使用无损 JSON 解析器。未知和重复查询参数返回 400。为避免昂贵的额外全量计数，不提供 `numberMatched`。这是查询响应子集，不声明完整 OGC Core、HTML、OpenAPI 或一致性测试认证。
+支持 `limit`（默认 100，1–1000）、`bbox`、`after`、`featureId`、`revision`、`workspace`、`workspaceVersion`。`bbox` 按数据集坐标系填写 `minx,miny,maxx,maxy`。例如，EPSG:4326 使用经纬度，EPSG:3857 使用以米计的投影坐标。`after`、`revision`、`workspace` 和 `workspaceVersion` 是 GeoLedger 扩展。发布数据的翻页链接固定 `revision`，草稿链接固定 `workspaceVersion`，草稿变化返回 409。`revision`/`workspaceVersion` 在正文中为十进制字符串。属性中的大整数仍是 JSON 数字，客户端应使用无损 JSON 解析器。未知和重复查询参数返回 400。为避免昂贵的额外全量计数，不提供 `numberMatched`。这是查询响应子集，不声明完整 OGC Core、HTML、OpenAPI 或一致性测试认证。
 
 创建模式通过标准 Select 选择二维（默认）或三维坐标，数据集列表显示维度；文件上传与手工编辑会在提交前检查维度，服务端仍会再次校验。
 

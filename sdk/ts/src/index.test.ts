@@ -134,6 +134,13 @@ test("integral decimal and exponent spellings must not silently lose digits", ()
   assert.throws(() => parseJson("1e-400"));
 });
 
+test("fractional decimals can round to a safe integer", () => {
+  assert.equal(parseJson("1.00000000000000001"), 1);
+  assert.equal(parseJson("9007199254740990.9"), Number.MAX_SAFE_INTEGER);
+  assert.equal(parseJson("-9007199254740990.9"), -Number.MAX_SAFE_INTEGER);
+  assert.throws(() => parseJson("9007199254740991.9"));
+});
+
 test("missing feature rejects locally and explicit deletion is supported", async () => {
   const client = new Client("http://127.0.0.1:7882", "glk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   try {
@@ -473,7 +480,14 @@ test("conflict-family statuses require a matching current business detail", asyn
   const original = wire.GeoLedgerClient.prototype.publish;
   try {
     for (const status of [grpc.status.ABORTED, grpc.status.ALREADY_EXISTS, grpc.status.FAILED_PRECONDITION]) {
-      for (const kind of ["absent", "malformed", "mismatched", "empty code", "wrong type"]) {
+      for (const [kind, detailCode = "workspace_version_conflict"] of [
+        ["absent"],
+        ["malformed"],
+        ["mismatched"],
+        ["empty code", ""],
+        ["blank code", " \t"],
+        ["wrong type"],
+      ]) {
         const metadata = new grpc.Metadata();
         if (kind !== "absent") {
           const raw = kind === "malformed" ? Buffer.from([255]) : Buffer.from(wire.RpcStatus.encode({
@@ -481,7 +495,7 @@ test("conflict-family statuses require a matching current business detail", asyn
             message: "proxy rejection",
             details: [{
               typeUrl: kind === "wrong type" ? "type.invalid/geoledger.v1.ErrorDetail" : "type.googleapis.com/geoledger.v1.ErrorDetail",
-              value: wire.ErrorDetail.encode({ code: kind === "empty code" ? "" : "workspace_version_conflict", message: "not trusted", requestId: "request" }).finish(),
+              value: wire.ErrorDetail.encode({ code: detailCode, message: "not trusted", requestId: "request" }).finish(),
             }],
           }).finish());
           metadata.set("grpc-status-details-bin", raw);
