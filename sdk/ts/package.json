@@ -27,7 +27,7 @@
     "@types/node": "26.6.6",
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2008",
-    "ts-proto": "2.23.8",
+    "ts-proto": "2.18.0",
     "typescript": "7.0.2"
   },
   "exports": {
