@@ -24,10 +24,10 @@
     "lossless-json": "4.3.4"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
-    "oxlint": "1.95.0",
-    "oxlint-tsgolint": "7.0.2008",
-    "ts-proto": "2.18.0",
+    "@types/node": "26.6.11",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "ts-proto": "2.23.11",
     "typescript": "7.0.2"
   },
   "exports": {
