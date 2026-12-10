@@ -16,7 +16,7 @@ RUN mkdir -p /src/build-evidence && \
     rustc -vV > /src/build-evidence/rustc.txt && \
     rm -rf /usr/local/cargo/registry /usr/local/cargo/git
 # Node 22.23.4 backports CVE-2026-111497; its bundled Brotli still reports 1.1.0.
-FROM node:22.23.4-alpine3.24@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914 AS node-runtime
+FROM node:26.14.0-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS node-runtime
 RUN node -e 'require("node:assert/strict").equal(process.versions.node, "22.23.4")'
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS toolchain
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates libstdc++
