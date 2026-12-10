@@ -236,7 +236,7 @@ jobs:
           if [[ $IMMUTABLE_TAGS == true ]]; then args+=(--immutable-tags); fi
           if [[ $VERSION != *-* ]]; then args+=(--tag "$IMAGE:${VERSION%.*}"); fi
           python3 scripts/image-gate.py publish --layout "$RUNNER_TEMP/checked/layout" --output "$RUNNER_TEMP/checked/reports" --source-sha "$SOURCE_SHA" --kind "combined" --inventory "$RUNNER_TEMP/${{ matrix.name }}-images.json" "${args[@]}"
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
       - name: Sign the scanned registry digest
         env:
           INVENTORY: ${{ runner.temp }}/${{ matrix.name }}-images.json
