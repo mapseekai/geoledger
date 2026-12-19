@@ -22,44 +22,43 @@ FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates libstdc++
 COPY --from=node-runtime /usr/local/bin/node /nodejs/bin/node
 SHELL ["/bin/sh", "-ec"]
-ENV PATH=/nodejs/bin:/opt/npm/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin npm_config_script_shell=/bin/sh
-# Pinned npm archive: checksum verified by BuildKit before any archive is executed.
-ADD --checksum=sha256:6666b48816b39b86c3febac7b51a4ee4de6c5ca589c382ad8004b6b113f86677 https://registry.npmjs.org/npm/-/npm-12.2.0.tgz /tmp/npm.tgz
-ADD --checksum=sha256:ef8448ec78f20b692f04fa6d01f39b5ab34c66404bea3429f5a39c6c9e0be8b4 https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.12.tgz /tmp/brace-expansion.tgz
-ADD --checksum=sha256:d75e1e6a11587954da5e2f0e2b5c4b397a16d28cc2f7bdf64e9027fc2fe593ee https://registry.npmjs.org/http-cache-semantics/-/http-cache-semantics-4.3.0.tgz /tmp/http-cache-semantics.tgz
-ADD --checksum=sha256:29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f https://registry.npmjs.org/undici/-/undici-6.29.1.tgz /tmp/undici.tgz
-ADD --checksum=sha256:f9e1d0dd369c002f43770c6ee35942c8078e76d080a1e18e89113eef865f26ff https://registry.npmjs.org/ip-address/-/ip-address-10.7.4.tgz /tmp/ip-address.tgz
-ADD --checksum=sha256:48c903f98c5591d8d26f16f389d5cb3435459474c645209a79f6241bf4b657b6 https://registry.npmjs.org/postcss-selector-parser/-/postcss-selector-parser-7.1.6.tgz /tmp/postcss-selector-parser.tgz
+ENV PATH=/opt/pnpm:/nodejs/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Keep pnpm's JavaScript support packages and its native dependency inventory.
+ARG TARGETARCH
+ADD --checksum=sha256:2824a6f869598d8b1eb81bf41d99718bd12d8e4497970262832c502bfbc7b5f6 https://registry.npmjs.org/pnpm/-/pnpm-12.28.0.tgz /tmp/pnpm-pnpm.tgz
+ADD --checksum=sha256:4e2542270946f62e0cdc5208389d61df39e24abf363fdbde7af5d7d1e9678aed https://registry.npmjs.org/@pnpm/exe.linux-x64-musl/-/exe.linux-x64-musl-12.28.0.tgz /tmp/pnpm-amd64.tgz
+ADD --checksum=sha256:bb65b4e4279267772ca9f8db50abdd1d552fa1c47c85ec5b1864538d9f2ab0f7 https://registry.npmjs.org/@pnpm/exe.linux-arm64-musl/-/exe.linux-arm64-musl-12.28.0.tgz /tmp/pnpm-arm64.tgz
+ADD --checksum=sha256:2c555d5c83c4ab1b2a3c01105710ca85422f433b9e6aa0c65a85cae8b2c39716 https://raw.githubusercontent.com/pnpm/pnpm/cb96b2d49cf10cef666a7b0e83b28ee8d2a82889/Cargo.lock /opt/pnpm/Cargo.lock
 COPY .security/node-build.lock.json scripts/verify-node-build.cjs /opt/build-policy/
-# Refresh bundled transitive packages before executing npm for the first time.
-RUN mkdir -p /opt/npm && \
-    tar -xzf /tmp/npm.tgz -C /opt/npm --strip-components=1 && \
-    for package in brace-expansion http-cache-semantics undici ip-address postcss-selector-parser; do \
-      rm -rf "/opt/npm/node_modules/$package"; mkdir -p "/opt/npm/node_modules/$package"; \
-      tar -xzf "/tmp/$package.tgz" -C "/opt/npm/node_modules/$package" --strip-components=1; \
-    done && rm /tmp/*.tgz && ln -sf npm-cli.js /opt/npm/bin/npm && node /opt/build-policy/verify-node-build.cjs && npm --version
+RUN case "$TARGETARCH" in amd64|arm64) ;; *) exit 1 ;; esac && \
+    mkdir -p /opt/pnpm && \
+    tar -xzf /tmp/pnpm-pnpm.tgz -C /opt/pnpm --strip-components=1 && \
+    tar -xOzf "/tmp/pnpm-$TARGETARCH.tgz" package/pnpm > /opt/pnpm/pnpm && \
+    chmod +x /opt/pnpm/pnpm && \
+    rm /tmp/pnpm-*.tgz && \
+    node /opt/build-policy/verify-node-build.cjs
+FROM scratch AS compiler-archives
 FROM toolchain AS console-build
 # Keep the native TypeScript source/version, but rebuild its embedded Go runtime.
 # Compiler tools and their full inventories remain in this separately audited stage.
 COPY .security/typescript-build.lock.json .security/typescript-go.mod .security/typescript-go.sum scripts/rebuild-typescript.cjs /opt/build-policy/
-RUN node /opt/build-policy/rebuild-typescript.cjs build
+RUN --mount=from=compiler-archives,target=/run/compiler-archives,ro \
+    node /opt/build-policy/rebuild-typescript.cjs build
 WORKDIR /app
 COPY sdk/ts ./sdk/ts
 COPY web ./web
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=error PNPM_CONFIG_IGNORE_SCRIPTS=true PNPM_CONFIG_NODE_LINKER=hoisted
 # Build-stage inventories remain available to the gate; only /output enters runtime.
-# Lint runs in CI; remove unused native linters from this build without changing locks.
+# Lifecycle scripts stay disabled; the verified compiler replaces the shipped binary.
 # proxy_ca is optional for ordinary builds and supplies managed-cloud CA trust.
 RUN --mount=type=secret,id=proxy_ca \
     if [ -f /run/secrets/proxy_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca; fi; \
-    npm ci --ignore-scripts --prefix sdk/ts && \
-    npm uninstall --ignore-scripts --no-save --prefix sdk/ts oxlint oxlint-tsgolint && \
+    pnpm --dir sdk/ts install --frozen-lockfile --ignore-scripts --config.node-linker=hoisted && \
     node /opt/build-policy/rebuild-typescript.cjs install /app/sdk/ts && \
-    npm --prefix sdk/ts run build && \
-    npm ci --ignore-scripts --prefix web && \
-    npm uninstall --ignore-scripts --no-save --prefix web oxlint oxlint-tsgolint && \
+    pnpm --dir sdk/ts run build && \
+    pnpm --dir web install --frozen-lockfile --ignore-scripts --config.node-linker=hoisted && \
     node /opt/build-policy/rebuild-typescript.cjs install /app/web && \
-    npm --prefix web run build && \
+    pnpm --dir web run build && \
     mkdir /output && \
     cp -a web/.next/standalone/. /output/ && \
     mv web/.next/static /output/web/.next/static && \

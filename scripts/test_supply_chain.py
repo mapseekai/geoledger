@@ -424,8 +424,14 @@ class BuildEnvironmentTests(unittest.TestCase):
 
     def report(self):
         value = report()
-        value['Results'].append({'Class': 'lang-pkgs', 'Type': 'node-pkg',
-                                 'Packages': [{'Name': 'npm'}, {'Name': 'typescript'}]})
+        lock = json.loads((ROOT / '.security/node-build.lock.json').read_text())
+        value['Results'].append({'Class': 'lang-pkgs', 'Type': 'cargo', 'Target': 'opt/pnpm/Cargo.lock',
+                                 'Packages': [{'Name': 'pnpm-cli', 'Version': lock['cargo']['cli_version']}]})
+        value['Results'].append({'Class': 'lang-pkgs', 'Type': 'node-pkg', 'Packages': [
+            {'Name': 'pnpm', 'Version': lock['pnpm']['version'], 'FilePath': 'opt/pnpm/package.json'},
+            {'Name': 'tar', 'Version': lock['tar'], 'FilePath': 'opt/pnpm/dist/node_modules/tar/package.json'},
+            {'Name': 'typescript'},
+        ]})
         return value
     def test_unnamed_graph_root_is_not_a_dependency(self):
         value = self.report()
@@ -441,17 +447,27 @@ class BuildEnvironmentTests(unittest.TestCase):
         value['Results'][1]['Vulnerabilities'] = [{'VulnerabilityID': 'TEST-ROOT', 'PkgName': 'native', 'Severity': 'HIGH'}]
         with self.assertRaisesRegex(ValueError, 'blocking HIGH/CRITICAL'):
             gate.validate_report(value, 'combined-build')
-    def test_builder_requires_actual_npm_and_compiler_inventory(self):
+    def test_builder_requires_actual_pnpm_tar_and_compiler_inventory(self):
         value = self.report()
         gate.validate_report(value, 'console-build')
-        for package in ('npm', 'typescript'):
+        for package in ('pnpm', 'tar', 'typescript'):
             damaged = copy.deepcopy(value)
             damaged['Results'][-1]['Packages'] = [p for p in damaged['Results'][-1]['Packages'] if p['Name'] != package]
             with self.subTest(package=package), self.assertRaises(ValueError):
                 gate.validate_report(damaged, 'console-build')
+    def test_pnpm_native_inventory_and_version_are_required(self):
+        value = self.report()
+        value['Results'][-2]['Target'] = 'other/Cargo.lock'
+        with self.assertRaisesRegex(ValueError, 'native inventory'):
+            gate.validate_report(value, 'console-build')
+        value = self.report()
+        value['Results'][-1]['Packages'][1]['Version'] = '7.5.22'
+        with self.assertRaisesRegex(ValueError, 'pnpm/tar/compiler'):
+            gate.validate_report(value, 'console-build')
+
     def test_high_vulnerability_in_builder_blocks_even_if_runtime_is_clean(self):
         value = self.report()
-        value['Results'][-1]['Vulnerabilities'] = [{'VulnerabilityID': 'TEST-BUILDER', 'PkgName': 'npm', 'Severity': 'HIGH'}]
+        value['Results'][-1]['Vulnerabilities'] = [{'VulnerabilityID': 'TEST-BUILDER', 'PkgName': 'tar', 'Severity': 'HIGH'}]
         with self.assertRaises(ValueError): gate.validate_report(value, 'console-build')
     def test_rust_builder_requires_rust_inventory(self):
         gate.validate_report(report(), 'server-build')
@@ -479,6 +495,33 @@ class BuildEnvironmentTests(unittest.TestCase):
         with self.assertRaises(ValueError): policy.check(files)
 
 
+class NodeToolchainPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.lock = json.loads((ROOT / '.security/node-build.lock.json').read_text())
+        self.recipe = (ROOT / 'Dockerfile').read_text()
+
+    def test_both_executables_and_native_inventory_are_bound(self):
+        policy.check_node_lock(self.lock, self.recipe)
+        for key in ('amd64', 'arm64'):
+            missing = copy.deepcopy(self.lock)
+            del missing['executables'][key]
+            with self.subTest(arch=key), self.assertRaises(ValueError):
+                policy.check_node_lock(missing, self.recipe)
+        drift = self.recipe.replace(self.lock['cargo']['sha256'], 'f' * 64)
+        with self.assertRaisesRegex(ValueError, 'native inventory checksum'):
+            policy.check_node_lock(self.lock, drift)
+
+    def test_script_phase_cannot_trigger_reinstallation(self):
+        recipe = self.recipe.replace('PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=error', 'PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=install')
+        with self.assertRaisesRegex(ValueError, 'reinstall'):
+            policy.check_node_lock(self.lock, recipe)
+
+    def test_tool_must_be_checked_before_install(self):
+        recipe = self.recipe.replace('node /opt/build-policy/verify-node-build.cjs', 'pnpm --version')
+        with self.assertRaisesRegex(ValueError, 'before use'):
+            policy.check_node_lock(self.lock, recipe)
+
+
 class CompilerBootstrapTests(unittest.TestCase):
     def setUp(self):
         self.lock = json.loads((ROOT / '.security/typescript-build.lock.json').read_text())
@@ -500,7 +543,7 @@ class CompilerBootstrapTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.check_compiler_lock(self.lock, self.modules, ['99.0.0', self.lock['version']], self.recipe)
     def test_install_scripts_cannot_execute_unpatched_binary(self):
-        self.recipe = self.recipe.replace('npm ci --ignore-scripts', 'npm ci')
+        self.recipe = self.recipe.replace('install --frozen-lockfile --ignore-scripts', 'install --frozen-lockfile')
         with self.assertRaises(ValueError): self.check()
 
 
@@ -515,9 +558,10 @@ class NativeImageInventoryTests(unittest.TestCase):
         broken['Results'] = [r for r in broken['Results'] if r.get('Type') != 'cargo']
         with self.assertRaisesRegex(ValueError, 'Rust dependency inventory'):
             gate.validate_report(broken, 'combined')
-        with self.assertRaisesRegex(ValueError, 'npm/compiler inventory'):
+        with self.assertRaisesRegex(ValueError, 'pnpm/tar/compiler inventory'):
             gate.validate_report(value, 'combined-build')
-        value['Results'][-1]['Packages'] += [{'Name': 'npm'}, {'Name': 'typescript'}]
+        value = BuildEnvironmentTests().report()
+        value['Results'][-1]['Packages'].append({'Name': 'next'})
         gate.validate_report(value, 'combined-build')
 
     def test_alpine_native_components_are_required_not_just_any_os_packages(self):

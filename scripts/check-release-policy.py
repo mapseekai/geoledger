@@ -166,9 +166,9 @@ def check_compiler_lock(lock: dict, modules: dict[str, bytes], versions: list[st
             raise ValueError('compiler module lock was modified without updating the checksum')
     for package in ('sdk/ts', 'web'):
         install = f'node /opt/build-policy/rebuild-typescript.cjs install /app/{package}'
-        if install not in recipe or recipe.index(install) > recipe.index(f'npm --prefix {package} run build'):
+        if install not in recipe or recipe.index(install) > recipe.index(f'pnpm --dir {package} run build'):
             raise ValueError('bundled compiler must be replaced before any compilation')
-        if f'npm ci --ignore-scripts --prefix {package}' not in recipe:
+        if f'pnpm --dir {package} install --frozen-lockfile --ignore-scripts' not in recipe:
             raise ValueError('dependency installation must not execute the unpatched bundled compiler')
 
 
@@ -239,6 +239,37 @@ def check_tag_release(files: dict[str, str]) -> None:
             raise ValueError('tag release preflight must run directly')
 
 
+def check_node_lock(lock: dict, recipe: str) -> None:
+    platforms = {'amd64': 'x64', 'arm64': 'arm64'}
+    if lock['schema'] != 2 or set(lock['executables']) != platforms.keys():
+        raise ValueError('pnpm must pin both Linux musl binaries')
+    version = lock['pnpm']['version']
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version) or not re.fullmatch(r'8\.[0-9]+\.[0-9]+', lock['tar']):
+        raise ValueError('pnpm and patched tar versions must be pinned')
+    artifacts = {'pnpm': (lock['pnpm'], 'pnpm')}
+    for architecture, node_arch in platforms.items():
+        artifacts[architecture] = (lock['executables'][architecture], f'@pnpm/exe.linux-{node_arch}-musl')
+    for key, (entry, name) in artifacts.items():
+        basename = name.rsplit('/', 1)[-1]
+        url = f'https://registry.npmjs.org/{name}/-/{basename}-{version}.tgz'
+        if entry['name'] != name or entry['version'] != version or entry['url'] != url or not re.fullmatch(r'[0-9a-f]{64}', entry['sha256']):
+            raise ValueError(f'invalid pinned build-tool archive: {name}')
+        if f"ADD --checksum=sha256:{entry['sha256']} {url} /tmp/pnpm-{key}.tgz" not in recipe:
+            raise ValueError(f'build-tool checksum/version drift: {name}')
+    cargo = lock['cargo']
+    url = f"https://raw.githubusercontent.com/pnpm/pnpm/{cargo['commit']}/Cargo.lock"
+    if not re.fullmatch(r'[0-9a-f]{40}', cargo['commit']) or cargo['url'] != url or not re.fullmatch(r'[0-9a-f]{64}', cargo['sha256']):
+        raise ValueError('invalid pinned native dependency inventory')
+    if f"ADD --checksum=sha256:{cargo['sha256']} {url} /opt/pnpm/Cargo.lock" not in recipe:
+        raise ValueError('pnpm native inventory checksum drift')
+    if 'PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=error' not in recipe or 'PNPM_CONFIG_IGNORE_SCRIPTS=true' not in recipe:
+        raise ValueError('running scripts must not reinstall packages or run dependency hooks')
+    verify = 'node /opt/build-policy/verify-node-build.cjs'
+    install = 'pnpm --dir sdk/ts install'
+    if verify not in recipe or install not in recipe or recipe.index(verify) >= recipe.index(install):
+        raise ValueError('pnpm must pass its bundled dependency contract before use')
+
+
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     workflow = root / '.github/workflows'
@@ -248,14 +279,7 @@ def main() -> None:
     import json
     lock = json.loads((root / '.security/node-build.lock.json').read_text())
     recipe = (root / 'Dockerfile').read_text()
-    for entry in [lock['npm'], *lock['bundled_overrides']]:
-        url = f"https://registry.npmjs.org/{entry['name']}/-/{entry['name']}-{entry['version']}.tgz"
-        if entry['url'] != url or not re.fullmatch(r'[0-9a-f]{64}', entry['sha256']):
-            raise ValueError('invalid pinned build-tool archive')
-        if f"ADD --checksum=sha256:{entry['sha256']} {url} " not in recipe:
-            raise ValueError(f"build-tool checksum/version drift: {entry['name']}")
-    if 'node /opt/build-policy/verify-node-build.cjs && npm --version' not in recipe:
-        raise ValueError('npm must pass its bundled dependency contract before use')
+    check_node_lock(lock, recipe)
     compiler_lock = json.loads((root / '.security/typescript-build.lock.json').read_text())
     check_compiler_lock(compiler_lock,
                         {name: (root / '.security' / ('typescript-' + name)).read_bytes() for name in ('go.mod', 'go.sum')},

@@ -22,7 +22,7 @@ BFF 只读取当前引擎的 `{error:{code,message,request_id}}` 错误 envelope
 
 ## 环境准备
 
-- [Node.js 22](https://nodejs.org/en/download) 与随附 npm，和根目录 Dockerfile、主 CI 保持一致。
+- 本地开发和主 CI 使用 [Node.js 22](https://nodejs.org/en/download) 与随附的 npm。
 - 已运行的 GeoLedger 服务及用户账户或 API Key，启动方式见 [快速开始](../docs/getting-started.md)。
 - OpenSSL 或 Python 3，用于生成随机会话密钥。
 
@@ -121,7 +121,7 @@ npm --prefix web start
 
 ### 容器运行
 
-容器构建使用校验和锁定的 Node／npm 工具链，并按原 TypeScript 发布提交重建编译器的 Go 运行时；项目 TypeScript 版本保持 7.0.2。安装依赖后、执行编译前完成版本校验和二进制替换。开发依赖及编译工具保留在单独扫描的构建阶段，只有 standalone 输出进入非 root 运行镜像。维护步骤和验证边界见 [发布验收](../docs/release.md)。
+容器构建使用固定摘要的 Node.js 22 和 pnpm，按冻结的锁文件安装依赖并禁用依赖安装脚本。更新依赖时按[开发指南](../docs/development.md)同步 npm 和 pnpm 锁文件。镜像按 TypeScript 发布提交重建编译器的 Go 运行时，项目 TypeScript 版本保持 7.0.2。安装依赖后、执行编译前完成版本校验和二进制替换。开发依赖及编译工具保留在单独扫描的构建阶段，只有 standalone 输出进入非 root 运行镜像。维护步骤和验证边界见 [发布验收](../docs/release.md)。
 
 ```sh
 export GL_WEB_SESSION_SECRET="$(openssl rand -base64 48)"

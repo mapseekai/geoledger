@@ -116,6 +116,8 @@ def validate_report(report: dict, kind: str) -> None:
     packages = {p['Name'] for r in os_results for p in (r.get('Packages') or [])}
     if not packages:
         raise ValueError('OS package inventory is empty')
+    server_cargo = [r for r in report['Results'] if r.get('Class') == 'lang-pkgs'
+                    and r.get('Type') == 'cargo' and r.get('Target', '').lstrip('/') != 'opt/pnpm/Cargo.lock']
     if kind == 'server':
         family = report['Metadata']['OS']['Family']
         if family == 'debian':
@@ -126,18 +128,29 @@ def validate_report(report: dict, kind: str) -> None:
             native_present = False
         if not native_present:
             raise ValueError('native SpatiaLite/OpenSSL packages absent from supported OS inventory')
-        if not any(r.get('Class') == 'lang-pkgs' and r.get('Type') == 'cargo' and any(p.get('Name') for p in (r.get('Packages') or [])) for r in report['Results']):
+        if not any(p.get('Name') for r in server_cargo for p in (r.get('Packages') or [])):
             raise ValueError('server Rust dependency inventory is empty')
     elif kind == 'server-build':
-        if not any(r.get('Class') == 'lang-pkgs' and r.get('Type') == 'cargo' and any(p.get('Name') for p in (r.get('Packages') or [])) for r in report['Results']):
+        if not any(p.get('Name') for r in server_cargo for p in (r.get('Packages') or [])):
             raise ValueError('build-stage Rust dependency inventory is empty')
     elif not any(r.get('Class') == 'lang-pkgs' and any(p.get('Name') for p in (r.get('Packages') or [])) for r in report['Results']):
         raise ValueError('console language package inventory is empty')
     if kind == 'console-build':
-        language = {p.get('Name') for r in report['Results'] if r.get('Class') == 'lang-pkgs'
-                    for p in (r.get('Packages') or [])}
-        if not {'npm', 'typescript'} <= language:
-            raise ValueError('build-stage npm/compiler inventory is incomplete')
+        lock = json.loads((Path(__file__).resolve().parents[1] / '.security/node-build.lock.json').read_text())
+        node = [p for r in report['Results'] if r.get('Type') == 'node-pkg'
+                for p in (r.get('Packages') or [])]
+        expected = {
+            ('pnpm', lock['pnpm']['version'], 'opt/pnpm/package.json'),
+            ('tar', lock['tar'], 'opt/pnpm/dist/node_modules/tar/package.json'),
+        }
+        inventory = {(p.get('Name'), p.get('Version'), (p.get('FilePath') or '').lstrip('/')) for p in node}
+        if not expected <= inventory or not any(p.get('Name') == 'typescript' for p in node):
+            raise ValueError('build-stage pnpm/tar/compiler inventory is incomplete')
+        native = [p for r in report['Results'] if r.get('Type') == 'cargo'
+                  and r.get('Target', '').lstrip('/') == 'opt/pnpm/Cargo.lock'
+                  for p in (r.get('Packages') or [])]
+        if not any(p.get('Name') == 'pnpm-cli' and p.get('Version') == lock['cargo']['cli_version'] for p in native):
+            raise ValueError('build-stage pnpm native inventory is incomplete')
     issues = [(v['VulnerabilityID'], v.get('PkgName'), v['Severity'])
               for r in report['Results'] for v in (r.get('Vulnerabilities') or [])
               if v.get('Severity') in ('HIGH', 'CRITICAL')]
@@ -148,7 +161,8 @@ def validate_report(report: dict, kind: str) -> None:
 def validate_cargo_inventory(report: dict, lock: dict) -> None:
     expected = {(p['name'], p['version']) for p in lock['package']}
     actual = {(p.get('Name'), p.get('Version')) for r in report['Results']
-              if r.get('Type') == 'cargo' for p in (r.get('Packages') or [])}
+              if r.get('Type') == 'cargo' and r.get('Target', '').lstrip('/') != 'opt/pnpm/Cargo.lock'
+              for p in (r.get('Packages') or [])}
     missing = expected - actual
     if not expected or missing:
         details = ', '.join(f'{name}@{version}' for name, version in sorted(missing))

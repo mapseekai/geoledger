@@ -13,15 +13,22 @@ const lock = JSON.parse(fs.readFileSync(path.join(policy, 'typescript-build.lock
 const compiler = '/opt/compiler';
 const digest = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 
-async function download(record, file) {
+async function download(record, file, pinnedCache) {
   assert.match(record.sha256, /^[a-f0-9]{64}$/);
   assert(record.url.startsWith('https://go.dev/dl/') || record.url.startsWith('https://codeload.github.com/microsoft/typescript-go/tar.gz/'));
-  // Pinned Go SDKs are about 70 MB; tolerate slow links within a bounded window.
-  const response = await fetch(record.url, { signal: AbortSignal.timeout(record.bytes ? 1800000 : 180000) });
-  if (!response.ok || !response.body) throw new Error(`Build source download failed: HTTP ${response.status}`);
+  let input;
+  if (fs.existsSync(pinnedCache)) {
+    input = fs.createReadStream(pinnedCache);
+  } else {
+    // Pinned Go SDKs are about 70 MB; tolerate slow links within a bounded window.
+    const response = await fetch(record.url, { signal: AbortSignal.timeout(record.bytes ? 1800000 : 180000) });
+    if (!response.ok || !response.body) throw new Error(`Build source download failed: HTTP ${response.status}`);
+    input = Readable.fromWeb(response.body);
+  }
+  // Local inputs are accepted only after the same size and digest checks.
   let bytes = 0;
   const hash = crypto.createHash('sha256');
-  await pipeline(Readable.fromWeb(response.body), new Transform({
+  await pipeline(input, new Transform({
     transform(chunk, encoding, callback) {
       bytes += chunk.length;
       if (bytes > (record.bytes || 256 * 1024 * 1024)) return callback(new Error('Build archive exceeds expected bound'));
@@ -46,8 +53,8 @@ async function build() {
   try {
     const goArchive = path.join(temporary, 'go.tgz');
     const sourceArchive = path.join(temporary, 'source.tgz');
-    await download(lock.go_archives[architecture], goArchive);
-    await download(lock.source, sourceArchive);
+    await download(lock.go_archives[architecture], goArchive, `/run/compiler-archives/${architecture}.tgz`);
+    await download(lock.source, sourceArchive, '/run/compiler-archives/src.tgz');
     fs.mkdirSync(path.join(compiler, 'source'));
     execFileSync('tar', ['-xzf', goArchive, '-C', compiler]);
     execFileSync('tar', ['-xzf', sourceArchive, '-C', path.join(compiler, 'source'), '--strip-components=1']);
