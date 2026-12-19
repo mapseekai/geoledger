@@ -191,7 +191,14 @@ class Client:
                 if key in fields:
                     converted = []
                     for edit in fields[key]:
-                        e = asdict(edit) if isinstance(edit, Edit) else dict(edit)
+                        if isinstance(edit, Edit):
+                            e = {
+                                "dataset": edit.dataset,
+                                "feature_id": edit.feature_id,
+                                "feature": edit.feature,
+                            }
+                        else:
+                            e = dict(edit)
                         if "feature" not in e:
                             raise ValueError("edit requires an explicit feature; use None for deletion")
                         feature = e["feature"]
@@ -207,7 +214,7 @@ class Client:
             if fields.get("schema_edits") is not None:
                 fields["schema_edits"] = {"edits": [asdict(change) if isinstance(change, SchemaEdit) else dict(change) for change in fields["schema_edits"]]}
             request = getattr(_pb, _REQUESTS[operation])(**{k: v for k, v in fields.items() if v is not None})
-        except (TypeError, ValueError, KeyError) as e:
+        except (TypeError, ValueError, KeyError, RecursionError) as e:
             raise _invalid(str(e)) from None
         try:
             reply = getattr(self._stub, operation)(request, timeout=self._timeout, metadata=(("authorization", "Bearer " + self._api_key),))

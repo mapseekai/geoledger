@@ -2,6 +2,7 @@
 from dataclasses import FrozenInstanceError, asdict
 from types import SimpleNamespace
 import json
+import sys
 import unittest
 import grpc
 
@@ -117,6 +118,49 @@ class ContractTests(unittest.TestCase):
         workspace.delete("dataset", "one")
         self.assertFalse(sent[0].edits[0].HasField("feature"))
         self.assertEqual(workspace.info.version, 1)
+
+    def test_cyclic_feature_is_a_local_argument_error(self):
+        sent = []
+
+        def save(request, **kwargs):
+            sent.append(request)
+            return wire.SaveReply(version=1, changes=1)
+
+        def resolve(request, **kwargs):
+            sent.append(request)
+            return wire.ResolveReply(version=2)
+
+        workspace = Workspace(self.client(SimpleNamespace(Save=save, Resolve=resolve)), "project",
+                              WorkspaceInfo("draft", 0, 0, "open"))
+        properties = {"exact": 18446744073709551615}
+        feature = {"type": "Feature", "id": "one", "properties": properties, "geometry": None}
+        properties["cycle"] = properties
+        with self.assertRaises(GeoLedgerError) as failure:
+            workspace.save("dataset", feature)
+        self.assertEqual(failure.exception.code, "invalid_argument")
+        self.assertFalse(failure.exception.uncertain)
+        self.assertIs(properties["cycle"], properties)
+
+        tail = properties
+        for _ in range(sys.getrecursionlimit()):
+            tail["child"] = {}
+            tail = tail["child"]
+        tail["cycle"] = properties
+        del properties["cycle"]
+        with self.assertRaises(GeoLedgerError) as failure:
+            workspace.resolve(1, [Edit("dataset", "one", feature)])
+        self.assertEqual(failure.exception.code, "invalid_argument")
+        self.assertFalse(failure.exception.uncertain)
+        self.assertEqual(sent, [])
+        self.assertEqual(workspace.info.version, 0)
+
+        del properties["child"]
+        workspace.save("dataset", feature)
+        self.assertEqual(sent[0].edits[0].feature.geojson, json.dumps(feature, separators=(",", ":")))
+        raw = '{ "type": "Feature", "id": "one", "properties": {"exact": 9.007199254740993e15}, "geometry": null }'
+        workspace.resolve(1, [Edit("dataset", "one", raw)])
+        self.assertEqual(sent[1].resolutions[0].feature.geojson, raw)
+        self.assertEqual(workspace.info.version, 2)
 
     def test_unknown_publication_outcome_freezes_the_original_intent(self):
         sent = []
