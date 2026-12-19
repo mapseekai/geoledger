@@ -244,35 +244,39 @@ impl PgSettings {
         }
     }
     pub fn connector(&self) -> Result<native_tls::TlsConnector> {
-        let fail = |e: &dyn std::fmt::Display| {
-            Error::new(503, "database TLS configuration failed")
-                .caused_by(std::io::Error::other(e.to_string()))
-        };
         let mut builder = native_tls::TlsConnector::builder();
         builder.min_protocol_version(Some(native_tls::Protocol::Tlsv12));
         if let Some(path) = &self.root_cert {
-            let pem = std::fs::read(path).map_err(|e| fail(&e))?;
+            let pem = std::fs::read(path).map_err(tls_configuration_error)?;
             let mut count = 0;
             for block in pem_blocks(&pem, "CERTIFICATE") {
                 builder.add_root_certificate(
-                    native_tls::Certificate::from_pem(&block).map_err(|e| fail(&e))?,
+                    native_tls::Certificate::from_pem(&block).map_err(tls_configuration_error)?,
                 );
                 count += 1;
             }
             if count == 0 {
-                return Err(fail(&"sslrootcert contains no certificates"));
+                return Err(tls_configuration_error(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "sslrootcert contains no certificates",
+                )));
             }
             builder.disable_built_in_roots(true);
         }
         if let Some((cert, key)) = &self.client_cert {
-            let cert = std::fs::read(cert).map_err(|e| fail(&e))?;
-            let key = std::fs::read(key).map_err(|e| fail(&e))?;
-            builder.identity(native_tls::Identity::from_pkcs8(&cert, &key).map_err(|e| fail(&e))?);
+            let cert = std::fs::read(cert).map_err(tls_configuration_error)?;
+            let key = std::fs::read(key).map_err(tls_configuration_error)?;
+            builder.identity(
+                native_tls::Identity::from_pkcs8(&cert, &key).map_err(tls_configuration_error)?,
+            );
         }
         builder.danger_accept_invalid_certs(!self.verify_chain);
         builder.danger_accept_invalid_hostnames(self.mode != SslMode::VerifyFull);
-        builder.build().map_err(|e| fail(&e))
+        builder.build().map_err(tls_configuration_error)
     }
+}
+fn tls_configuration_error(source: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::new(503, "database TLS configuration failed").caused_by(source)
 }
 fn pem_blocks(pem: &[u8], label: &str) -> Vec<Vec<u8>> {
     let text = String::from_utf8_lossy(pem);
@@ -298,6 +302,51 @@ pub fn summarize(dsn: &str) -> Result<PgTlsSummary> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tls_file_and_parser_errors_preserve_causes()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::error::Error as _;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("test-root.pem");
+        let mut settings = PgSettings::parse("host=localhost sslmode=verify-full")?;
+        settings.root_cert = Some(path.clone());
+
+        let expected = std::fs::read(&path)
+            .err()
+            .ok_or("fixture unexpectedly exists")?;
+        let error = settings.connector().err().ok_or("missing CA accepted")?;
+        let source = error
+            .source()
+            .and_then(|e| e.downcast_ref::<std::io::Error>())
+            .ok_or("I/O cause lost")?;
+        assert_eq!(source.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(source.raw_os_error(), expected.raw_os_error());
+        assert_eq!(error.status, 503);
+        assert_eq!(error.body["error"]["code"], "unavailable");
+        assert!(!error.to_string().contains("test-root.pem"));
+        assert!(
+            !error
+                .diagnostic()
+                .unwrap_or_default()
+                .contains("test-root.pem")
+        );
+
+        let invalid_pem =
+            "-----BEGIN CERTIFICATE-----\nnot-a-certificate\n-----END CERTIFICATE-----\n";
+        std::fs::write(&path, invalid_pem)?;
+        let error = settings.connector().err().ok_or("invalid PEM accepted")?;
+        assert!(error.source().is_some_and(|e| e.is::<native_tls::Error>()));
+        assert_eq!(error.status, 503);
+        assert!(
+            !error
+                .diagnostic()
+                .unwrap_or_default()
+                .contains("not-a-certificate")
+        );
+        Ok(())
+    }
+
     #[test]
     fn modes_defaults_and_parameter_stripping() -> Result<()> {
         let s = PgSettings::parse("postgres://u:p@db.example:5432/gl")?;

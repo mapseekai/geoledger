@@ -23,6 +23,7 @@ test("layer items classify geometry kinds and count parts and vertices", () => {
     0,
   );
   assert.equal(point.kind, "point");
+  assert.equal(point.type, "Point");
   assert.deepEqual(point.bounds, [104, 30, 104, 30]);
   const multi = layerItem(
     "m",
@@ -72,6 +73,7 @@ test("layer items classify geometry kinds and count parts and vertices", () => {
   );
   assert.equal(mixed.kind, "mixed");
   assert.deepEqual(mixed.draws, ["point", "line"]);
+  assert.deepEqual(mixed.bounds, [0, 0, 5, 5]);
   const single = layerItem(
     "s",
     feature({
@@ -92,23 +94,34 @@ test("layer items classify geometry kinds and count parts and vertices", () => {
 });
 
 test("layer items never throw on empty, invalid or unparsable geometry", () => {
-  assert.equal(layerItem("n", feature(null), 0).kind, "none");
-  assert.equal(
-    layerItem("e", feature({ type: "MultiPoint", coordinates: [] }), 0).kind,
-    "none",
-  );
-  const invalid = layerItem(
-    "i",
-    feature({ type: "Point", coordinates: [0, 91] }),
-    0,
-  );
-  assert.equal(invalid.kind, "invalid");
-  assert.ok(invalid.error);
+  const missing = layerItem("n", feature(null), 0);
+  assert.equal(missing.type, "无几何");
+  assert.equal(missing.kind, "none");
+  assert.equal(missing.bounds, null);
+  for (const geometry of [
+    { type: "MultiPoint", coordinates: [] },
+    { type: "GeometryCollection", geometries: [] },
+  ]) {
+    const empty = layerItem("e", feature(geometry), 0);
+    assert.equal(empty.kind, "none");
+    assert.equal(empty.bounds, null);
+  }
+  for (const coordinates of [
+    [0, 91],
+    [0, null],
+  ]) {
+    const invalid = layerItem("i", feature({ type: "Point", coordinates }), 0);
+    assert.equal(invalid.kind, "invalid");
+    assert.equal(invalid.bounds, null);
+    assert.ok(invalid.error);
+  }
   assert.equal(
     layerItem("t", feature({ type: "Circle", coordinates: [0, 0] }), 0).kind,
     "invalid",
   );
-  assert.equal(layerItem("x", "{not json", 0).kind, "invalid");
+  const malformed = layerItem("x", "{not json", 0);
+  assert.equal(malformed.type, "未知");
+  assert.equal(malformed.kind, "invalid");
 });
 
 test("properties keep exact numbers and labels come from name fields", () => {
@@ -209,18 +222,13 @@ test("coordinates are wrapped, formatted and clamped for Web Mercator", () => {
   assert.ok(!contains([0, 0, 10, 10], [1, 1, 12, 2]));
 });
 
-test("map conversion leaves raw projected coordinates and altitude unchanged", () => {
-  const raw = JSON.stringify({
-    type: "Feature",
-    id: "p",
-    properties: {},
-    geometry: {
-      type: "Point",
-      coordinates: [1113194.9079327357, 1118889.9748579594, 12],
-    },
-  });
+test("map conversion preserves raw coordinates, exact properties and altitude", () => {
+  const raw =
+    '{"type":"Feature","id":"p","properties":{"exact":18446744073709551615},"geometry":{"type":"Point","coordinates":[1113194.9079327357,1118889.9748579594,12]}}';
   const layer = buildLayer([{ id: "p", geojson: raw }], "EPSG:3857");
   assert.equal(layer.items[0].raw, raw);
+  assert.equal(layer.items[0].properties[0].value, "18446744073709551615");
+  assert.deepEqual(layer.collection.features[0].properties, {});
   assert.equal(layer.counts.point, 1);
   const g = layer.collection.features[0].geometry;
   assert.equal(g.type, "Point");

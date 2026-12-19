@@ -305,8 +305,8 @@ pub(super) fn remove_member(
         membership(t, &r.project, s, false)?;
     } else {
         manage(t, &r.project, s, policy, true)?;
+        t.member_role(&r.project, &r.subject)?.ok_or_else(missing)?;
     }
-    t.member_role(&r.project, &r.subject)?.ok_or_else(missing)?;
     let owners = t.owner_summary(&r.project, &r.subject)?;
     if owners.get::<_, i64>(1usize)? != 0 && owners.get::<_, i64>(0usize)? == 1 {
         return Err(Error::new(409, "project requires an owner"));
@@ -641,14 +641,14 @@ pub(super) fn save(
     let mut bytes = 0usize;
     for e in r.edits {
         dataset(t, &r.project, &e.dataset)?;
-        text(&e.feature_id, 256)?;
+        let feature_id = FeatureId::try_new(&e.feature_id)?;
         if !seen.insert((e.dataset.clone(), e.feature_id.clone())) {
             return Err(bad());
         }
         let mut value = e
             .feature
             .map(|f| {
-                let value = normalize(f.clone(), &e.feature_id)?;
+                let value = normalize_with_id(f.clone(), feature_id)?;
                 if let Some(warning) = geometry::topology_warning(&f.geometry)? {
                     warnings.push(format!(
                         "dataset {}, feature {}: {}",

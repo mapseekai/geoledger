@@ -53,7 +53,7 @@ export async function execute(
     case "commitSummary":
       return client.commitSummary(r.project, BigInt(r.revision));
     case "createWorkspace":
-      return (await client.createWorkspace(r.project)).info;
+      return client.createWorkspace(r.project);
     case "features":
       return featureCollection(client, r);
     case "save":
@@ -114,7 +114,7 @@ export async function execute(
       };
     }
     case "restore":
-      return (await client.restore(r.project, BigInt(r.revision))).info;
+      return client.restore(r.project, BigInt(r.revision));
     case "audit": {
       const result = await client.audit(
         r.project,

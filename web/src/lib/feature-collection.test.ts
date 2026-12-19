@@ -101,3 +101,31 @@ test("unknown, repeated and invalid query parameters are rejected", () => {
     );
   }
 });
+
+test("bbox query preserves valid zero, decimal and exponent coordinates", () => {
+  const query = featureQuery(
+    "p",
+    "d",
+    new URLSearchParams({ bbox: "-123.5,0,2e+2,6E-1" }),
+  );
+  assert("bbox" in query);
+  assert.deepEqual(query.bbox, [-123.5, 0, 200, 0.6]);
+});
+
+test("every omitted or whitespace-only bbox coordinate is invalid", () => {
+  for (const missing of ["", " \t"]) {
+    for (let index = 0; index < 4; index++) {
+      const coordinates = ["-3", "0", "0", "4"];
+      coordinates[index] = missing;
+      assert.throws(
+        () =>
+          featureQuery(
+            "p",
+            "d",
+            new URLSearchParams({ bbox: coordinates.join(",") }),
+          ),
+        { code: "invalid_argument" },
+      );
+    }
+  }
+});

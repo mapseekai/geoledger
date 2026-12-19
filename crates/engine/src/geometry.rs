@@ -26,11 +26,6 @@ pub(crate) fn normalize(value: &Value) -> Result<Option<String>> {
                     ));
                 }
                 *dimension = Some(a.len());
-                let x = a[0].as_f64().ok_or_else(bad)?;
-                let y = a[1].as_f64().ok_or_else(bad)?;
-                if !x.is_finite() || !y.is_finite() {
-                    return Err(bad());
-                }
             } else {
                 for v in a {
                     positions(v, dimension)?;
@@ -193,6 +188,11 @@ mod tests {
         for g in [
             json!({"type":"Polygon","coordinates":[[[0,0],[1,0],[1,1],[0,1]]]}),
             json!({"type":"LineString","coordinates":[[0,0],[1,1,2]]}),
+            json!({"type":"Point","coordinates":[1,"NaN"]}),
+            json!({"type":"GeometryCollection","geometries":[
+                {"type":"Point","coordinates":[0,0]},
+                {"type":"Point","coordinates":[1,1,2]}
+            ]}),
         ] {
             assert!(normalize(&g).is_err());
         }

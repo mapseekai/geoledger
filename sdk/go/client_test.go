@@ -13,6 +13,7 @@ import (
 	pb "github.com/mapseekai/geoledger/sdk/go/internal/geoledgerv1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -73,6 +74,71 @@ func TestPlaintextRemoteRequiresOptIn(t *testing.T) {
 		if IsLoopbackHost(host) != want {
 			t.Fatalf("%s", host)
 		}
+	}
+}
+
+func TestDialValidatesPortBeforeConnecting(t *testing.T) {
+	apiKey := "glk_" + strings.Repeat("a", 64)
+	for _, endpoint := range []string{
+		"http://127.0.0.1:0", "http://127.0.0.1:1", "https://127.0.0.1:65535",
+		"http://[::1]:65535",
+	} {
+		t.Run(endpoint, func(t *testing.T) {
+			client, err := Dial(endpoint, apiKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if state := client.conn.GetState(); state != connectivity.Idle {
+				t.Fatalf("state = %s, want IDLE", state)
+			}
+		})
+	}
+	for _, endpoint := range []string{
+		"http://127.0.0.1:65536", "https://127.0.0.1:999999999999999999999",
+		"http://[::1]:65536", "http://127.0.0.1:", "http://127.0.0.1:port",
+	} {
+		t.Run(endpoint, func(t *testing.T) {
+			client, err := Dial(endpoint, apiKey)
+			if client != nil {
+				_ = client.Close()
+				t.Fatal("invalid port created a client")
+			}
+			var failure *Error
+			if !errors.As(err, &failure) || failure.Code != "invalid_argument" || failure.Uncertain {
+				t.Fatalf("want a definite invalid_argument, got %v", err)
+			}
+		})
+	}
+}
+
+func TestCloseReturnsDefiniteSDKError(t *testing.T) {
+	client, err := Dial("http://127.0.0.1:7882", "glk_"+strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- client.Close() }()
+	}
+	var closed int
+	for range 2 {
+		if err := <-results; err == nil {
+			closed++
+		} else {
+			var failure *Error
+			if !errors.As(err, &failure) || failure.Code != "invalid_argument" || failure.Uncertain {
+				t.Fatalf("want a definite SDK close error, got %v", err)
+			}
+		}
+	}
+	if closed != 1 {
+		t.Fatalf("got %d successful closes, want 1", closed)
+	}
+	var failure *Error
+	if _, err := client.Info(context.Background()); !errors.As(err, &failure) || failure.Code != "invalid_argument" {
+		t.Fatalf("want a local error after close, got %v", err)
 	}
 }
 

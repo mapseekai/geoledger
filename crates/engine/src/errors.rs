@@ -110,6 +110,9 @@ impl Error {
                 json.column()
             ));
         }
+        if source.is::<native_tls::Error>() {
+            return Some("native TLS configuration error".into());
+        }
         let mut text = source.to_string();
         if text.len() > 512 {
             let mut end = 512;

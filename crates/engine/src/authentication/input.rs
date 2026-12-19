@@ -1,9 +1,43 @@
 //! Closed JSON shapes for the current authentication protocol.
-//! Validate before password work or storage admission; keep the caller's original
-//! object so omitted expiry and an explicit null remain distinct during updates.
 use crate::{Error, Result};
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
+
+pub(super) enum Command<'a> {
+    LoginPassword(LoginPassword<'a>),
+    LoginApiKey(LoginApiKey<'a>),
+    Authorized(Authorized<'a>),
+}
+
+pub(super) enum Authorized<'a> {
+    Me,
+    Logout,
+    ListUsers(ListUsers<'a>),
+    CreateUser(CreateUser<'a>),
+    UpdateUser(UpdateUser<'a>),
+    ChangePassword(ChangePassword<'a>),
+    ResetPassword(ResetPassword<'a>),
+    ListApiKeys(ListApiKeys<'a>),
+    CreateApiKey(CreateApiKey<'a>),
+    UpdateApiKey(UpdateApiKey<'a>),
+    RevokeApiKey(ApiKeyMutation<'a>),
+    DeleteApiKey(ApiKeyMutation<'a>),
+}
+
+impl<'a> Authorized<'a> {
+    pub(super) fn current_password(&self) -> Option<&'a str> {
+        match self {
+            Self::CreateUser(input) => Some(input.current_password),
+            Self::UpdateUser(input) => Some(input.current_password),
+            Self::ChangePassword(input) => Some(input.current_password),
+            Self::ResetPassword(input) => Some(input.current_password),
+            Self::CreateApiKey(input) => Some(input.current_password),
+            Self::UpdateApiKey(input) => Some(input.current_password),
+            Self::RevokeApiKey(input) | Self::DeleteApiKey(input) => Some(input.current_password),
+            Self::Me | Self::Logout | Self::ListUsers(_) | Self::ListApiKeys(_) => None,
+        }
+    }
+}
 
 fn optional<'de, D, T>(deserializer: D) -> std::result::Result<Option<T>, D::Error>
 where
@@ -15,23 +49,15 @@ where
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct LoginPassword {
-    username: String,
-    password: String,
+pub(super) struct LoginPassword<'a> {
+    pub(super) username: &'a str,
+    pub(super) password: &'a str,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct LoginApiKey {
-    api_key: String,
+pub(super) struct LoginApiKey<'a> {
+    pub(super) api_key: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -40,156 +66,127 @@ struct EmptyInput {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct ListUsers {
+pub(super) struct ListUsers<'a> {
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) after: Option<&'a str>,
     #[serde(default, deserialize_with = "optional")]
-    after: Option<String>,
-    #[serde(default, deserialize_with = "optional")]
-    limit: Option<i64>,
-    #[serde(default, deserialize_with = "optional")]
-    status: Option<String>,
+    pub(super) limit: Option<i64>,
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) status: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct CreateUser {
-    current_password: String,
-    username: String,
-    password: String,
+pub(super) struct CreateUser<'a> {
+    pub(super) current_password: &'a str,
+    pub(super) username: &'a str,
+    pub(super) password: &'a str,
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) display_name: Option<&'a str>,
     #[serde(default, deserialize_with = "optional")]
-    display_name: Option<String>,
-    #[serde(default, deserialize_with = "optional")]
-    is_admin: Option<bool>,
+    pub(super) is_admin: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct UpdateUser {
-    current_password: String,
-    user_id: String,
+pub(super) struct UpdateUser<'a> {
+    pub(super) current_password: &'a str,
+    pub(super) user_id: &'a str,
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) username: Option<&'a str>,
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) display_name: Option<&'a str>,
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) status: Option<&'a str>,
     #[serde(default, deserialize_with = "optional")]
-    username: Option<String>,
-    #[serde(default, deserialize_with = "optional")]
-    display_name: Option<String>,
-    #[serde(default, deserialize_with = "optional")]
-    status: Option<String>,
-    #[serde(default, deserialize_with = "optional")]
-    is_admin: Option<bool>,
+    pub(super) is_admin: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct ChangePassword {
-    current_password: String,
-    new_password: String,
+pub(super) struct ChangePassword<'a> {
+    pub(super) current_password: &'a str,
+    pub(super) new_password: &'a str,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct ResetPassword {
-    current_password: String,
-    user_id: String,
-    new_password: String,
+pub(super) struct ResetPassword<'a> {
+    pub(super) current_password: &'a str,
+    pub(super) user_id: &'a str,
+    pub(super) new_password: &'a str,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct ListApiKeys {
+pub(super) struct ListApiKeys<'a> {
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) user_id: Option<&'a str>,
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) after: Option<&'a str>,
     #[serde(default, deserialize_with = "optional")]
-    user_id: Option<String>,
-    #[serde(default, deserialize_with = "optional")]
-    after: Option<String>,
-    #[serde(default, deserialize_with = "optional")]
-    limit: Option<i64>,
+    pub(super) limit: Option<i64>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct CreateApiKey {
-    current_password: String,
-    name: String,
-    #[serde(default, deserialize_with = "optional")]
-    user_id: Option<String>,
-    #[serde(default)]
-    expires_at: Option<String>,
+pub(super) struct CreateApiKey<'a> {
+    pub(super) current_password: &'a str,
+    pub(super) name: &'a str,
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) user_id: Option<&'a str>,
+    #[serde(borrow, default)]
+    pub(super) expires_at: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct UpdateApiKey {
-    current_password: String,
-    key_id: String,
-    #[serde(default, deserialize_with = "optional")]
-    name: Option<String>,
-    #[serde(default)]
-    expires_at: Option<String>,
+pub(super) struct UpdateApiKey<'a> {
+    pub(super) current_password: &'a str,
+    pub(super) key_id: &'a str,
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) name: Option<&'a str>,
+    // Missing keeps the expiry, explicit null clears it.
+    #[serde(borrow, default, deserialize_with = "optional")]
+    pub(super) expires_at: Option<Option<&'a str>>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-#[expect(
-    dead_code,
-    reason = "shape-only validation retains the original JSON and its field presence"
-)]
-struct ApiKeyMutation {
-    current_password: String,
-    key_id: String,
+pub(super) struct ApiKeyMutation<'a> {
+    pub(super) current_password: &'a str,
+    pub(super) key_id: &'a str,
 }
 
-fn shape<T: DeserializeOwned>(input: &Value) -> Result<()> {
-    T::deserialize(input)
-        .map(|_| ())
-        .map_err(Error::invalid_json)
+fn shape<'a, T: Deserialize<'a>>(input: &'a Value) -> Result<T> {
+    T::deserialize(input).map_err(Error::invalid_json)
 }
 
-pub(super) fn validate(operation: &str, input: &Value) -> Result<()> {
+pub(super) fn parse<'a>(operation: &str, input: &'a Value) -> Result<Command<'a>> {
     if !input.is_object() {
         return Err(Error::new(400, "authentication requires a JSON object"));
     }
     match operation {
-        "login_password" => shape::<LoginPassword>(input),
-        "login_api_key" => shape::<LoginApiKey>(input),
-        "me" | "logout" => shape::<EmptyInput>(input),
-        "list_users" => shape::<ListUsers>(input),
-        "create_user" => shape::<CreateUser>(input),
-        "update_user" => shape::<UpdateUser>(input),
-        "change_password" => shape::<ChangePassword>(input),
-        "reset_password" => shape::<ResetPassword>(input),
-        "list_api_keys" => shape::<ListApiKeys>(input),
-        "create_api_key" => shape::<CreateApiKey>(input),
-        "update_api_key" => shape::<UpdateApiKey>(input),
-        "revoke_api_key" | "delete_api_key" => shape::<ApiKeyMutation>(input),
+        "login_password" => shape(input).map(Command::LoginPassword),
+        "login_api_key" => shape(input).map(Command::LoginApiKey),
+        _ => authorized(operation, input).map(Command::Authorized),
+    }
+}
+
+fn authorized<'a>(operation: &str, input: &'a Value) -> Result<Authorized<'a>> {
+    match operation {
+        "me" => shape::<EmptyInput>(input).map(|_| Authorized::Me),
+        "logout" => shape::<EmptyInput>(input).map(|_| Authorized::Logout),
+        "list_users" => shape(input).map(Authorized::ListUsers),
+        "create_user" => shape(input).map(Authorized::CreateUser),
+        "update_user" => shape(input).map(Authorized::UpdateUser),
+        "change_password" => shape(input).map(Authorized::ChangePassword),
+        "reset_password" => shape(input).map(Authorized::ResetPassword),
+        "list_api_keys" => shape(input).map(Authorized::ListApiKeys),
+        "create_api_key" => shape(input).map(Authorized::CreateApiKey),
+        "update_api_key" => shape(input).map(Authorized::UpdateApiKey),
+        "revoke_api_key" => shape(input).map(Authorized::RevokeApiKey),
+        "delete_api_key" => shape(input).map(Authorized::DeleteApiKey),
         _ => Err(Error::new(400, "unknown authentication operation")),
     }
 }
@@ -246,37 +243,60 @@ mod tests {
             ),
         ];
         for (operation, input) in cases {
-            assert!(validate(operation, &input).is_ok(), "{operation}");
+            assert!(parse(operation, &input).is_ok(), "{operation}");
             let mut unknown = input.clone();
             unknown["unrecognized"] = json!(true);
             assert_eq!(
-                validate(operation, &unknown).err().map(|e| e.status),
+                parse(operation, &unknown).err().map(|e| e.status),
                 Some(400),
                 "{operation}"
             );
             for key in input.as_object().ok_or("test object")?.keys() {
                 let mut missing = input.clone();
                 missing.as_object_mut().ok_or("test object")?.remove(key);
-                assert!(validate(operation, &missing).is_err(), "{operation}: {key}");
+                assert!(parse(operation, &missing).is_err(), "{operation}: {key}");
                 let mut null = input.clone();
                 null[key] = Value::Null;
-                assert!(validate(operation, &null).is_err(), "{operation}: {key}");
+                assert!(parse(operation, &null).is_err(), "{operation}: {key}");
             }
             for invalid in [Value::Null, json!([]), json!("input")] {
-                assert!(validate(operation, &invalid).is_err(), "{operation}");
+                assert!(parse(operation, &invalid).is_err(), "{operation}");
             }
         }
         Ok(())
     }
 
     #[test]
-    fn expiry_presence_and_other_optional_types_keep_the_current_contract() {
-        for expires_at in [None, Some(Value::Null), Some(json!("2099-01-01T00:00:00Z"))] {
+    fn expiry_presence_and_other_optional_types_keep_the_current_contract() -> Result<()> {
+        let date = "2099-01-01T00:00:00Z";
+        for input in [
+            json!({"current_password":"test", "name":"key"}),
+            json!({"current_password":"test", "name":"key", "expires_at":null}),
+        ] {
+            let Command::Authorized(Authorized::CreateApiKey(request)) =
+                parse("create_api_key", &input)?
+            else {
+                panic!("unexpected authentication operation");
+            };
+            assert_eq!(request.expires_at, None);
+        }
+        let invalid = json!({"current_password":"test", "name":"key", "expires_at":42});
+        assert!(parse("create_api_key", &invalid).is_err());
+        for (expires_at, expected) in [
+            (None, None),
+            (Some(Value::Null), Some(None)),
+            (Some(json!(date)), Some(Some(date))),
+        ] {
             let mut input = json!({"current_password":"test", "key_id":"key"});
             if let Some(value) = expires_at {
                 input["expires_at"] = value;
             }
-            assert!(validate("update_api_key", &input).is_ok());
+            let Command::Authorized(Authorized::UpdateApiKey(request)) =
+                parse("update_api_key", &input)?
+            else {
+                panic!("unexpected authentication operation");
+            };
+            assert_eq!(request.expires_at, expected);
         }
         for input in [
             json!({"current_password":"test", "key_id":"key", "name":null}),
@@ -288,16 +308,17 @@ mod tests {
             } else {
                 "update_api_key"
             };
-            assert!(validate(operation, &input).is_err());
+            assert!(parse(operation, &input).is_err());
         }
-        assert!(validate("me", &json!({"current_password":"test"})).is_err());
-        assert!(validate("list_users", &json!({"limit":null})).is_err());
+        assert!(parse("me", &json!({"current_password":"test"})).is_err());
+        assert!(parse("list_users", &json!({"limit":null})).is_err());
         assert!(
-            validate(
+            parse(
                 "list_users",
                 &json!({"limit":50,"after":"","status":"active"})
             )
             .is_ok()
         );
+        Ok(())
     }
 }

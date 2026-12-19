@@ -5,6 +5,7 @@ import { stubConsoleClient } from "./fixtures/console-client";
 import { execute, encode } from "../src/lib/operations";
 import { publication, readPublication } from "../src/lib/publication";
 import { requestSchema } from "../src/lib/requests";
+import { featureCollection, featureQuery } from "../src/lib/feature-collection";
 
 test("table registration uses the private business transport and validates the source", async () => {
   const source = {
@@ -107,4 +108,49 @@ test("BFF returns FeatureCollection and preserves numeric GeoJSON properties", a
   assert.equal(result.type, "FeatureCollection");
   assert.match(stringifyJson(result.features[0]), /"big":18446744073709551615/);
   assert.match(stringifyJson(result.features[0]), /"geojson":"untouched"/);
+});
+
+test("GET and POST each validate a feature query once before dispatch", async (context) => {
+  const project = "feature-query-validation-project";
+  const validated = context.mock.method(TextEncoder.prototype, "encode");
+  const calls = context.mock.fn(async () => ({
+    crs: "EPSG:4326",
+    features: [],
+    revision: 5n,
+    nextAfter: "z",
+  }));
+  const client = stubConsoleClient({ features: calls });
+  const parseCount = () =>
+    validated.mock.calls.filter((call) => call.arguments[0] === project).length;
+
+  const bbox = [-1, 0, 2, 3] as const;
+  const query = featureQuery(
+    project,
+    "d",
+    new URLSearchParams({ bbox: bbox.join(","), limit: "1" }),
+  );
+  const get = await featureCollection(client, query);
+  assert.equal(parseCount(), 1);
+  assert.equal(calls.mock.callCount(), 1);
+
+  const postQuery = {
+    action: "features",
+    project,
+    dataset: "d",
+    bbox,
+    limit: 1,
+  };
+  const post = await execute(client, postQuery);
+  assert.equal(parseCount(), 2);
+  assert.equal(calls.mock.callCount(), 2);
+  assert.equal(get.links[1].href.includes("revision=5"), true);
+  assert.deepEqual(
+    calls.mock.calls[0].arguments,
+    calls.mock.calls[1].arguments,
+  );
+  assert.match(encode(post), /"revision":"5"/);
+  await assert.rejects(
+    execute(client, { ...postQuery, bbox: [-1, null, 2, 3] }),
+  );
+  assert.equal(calls.mock.callCount(), 2);
 });

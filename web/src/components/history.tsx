@@ -51,28 +51,40 @@ export function HistoryPanel({
   const [inspect, setInspect] = useState<Commit>(),
     [restore, setRestore] = useState<Commit>(),
     [created, setCreated] = useState<Workspace>();
+  const [linkedError, setLinkedError] = useState("");
+  const [linkedRetry, setLinkedRetry] = useState(0);
   const task = useAction();
   const router = useRouter();
   const params = useSearchParams();
   const linked = params.get("revision");
   // `?revision=N` (from the publish dialog) opens that version directly.
   useEffect(() => {
+    setLinkedError("");
     if (!linked || !/^[0-9]+$/.test(linked)) return;
-    let active = true;
-    call<HistoryPage>({
-      action: "history",
-      project: project.id,
-      after: String(BigInt(linked) - 1n),
-      limit: 1,
-    })
+    setInspect(undefined);
+    const controller = new AbortController();
+    call<HistoryPage>(
+      {
+        action: "history",
+        project: project.id,
+        after: String(BigInt(linked) - 1n),
+        limit: 1,
+      },
+      controller.signal,
+    )
       .then(({ commits }) => {
-        if (active && commits[0]?.revision === linked) setInspect(commits[0]);
+        if (controller.signal.aborted) return;
+        const commit = commits[0];
+        if (commit?.revision !== linked) throw new Error("找不到该版本。");
+        setInspect((selected) => selected ?? commit);
       })
-      .catch(() => undefined);
-    return () => {
-      active = false;
-    };
-  }, [linked, project.id]);
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof Error ? error.message : "请重试。";
+        setLinkedError(`版本 r${linked} 加载失败。${message}`);
+      });
+    return () => controller.abort();
+  }, [linked, linkedRetry, project.id]);
   const closeInspect = () => {
     setInspect(undefined);
     if (linked) {
@@ -103,6 +115,10 @@ export function HistoryPanel({
         }
       >
         <ErrorBox message={page.error} />
+        <ErrorBox
+          message={linkedError}
+          retry={() => setLinkedRetry((attempt) => attempt + 1)}
+        />
         {page.busy ? (
           <Loading />
         ) : page.rows.length ? (
@@ -187,6 +203,7 @@ export function HistoryPanel({
       </Panel>
       {inspect && (
         <Inspector
+          key={inspect.revision}
           project={project.id}
           title={`版本 r${inspect.revision}`}
           description={inspect.message}

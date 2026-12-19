@@ -71,6 +71,61 @@ test("timeout remains an uncertain transport failure and is combined with caller
   }
 });
 
+test("invalid successful responses retain HTTP status and a response error code", async (context) => {
+  const cases = [
+    { action: "datasets", body: "", status: 204 },
+    { action: "datasets", body: "<html>unexpected</html>", status: 200 },
+    { action: "features", body: "{", status: 200 },
+    { action: "features", body: "null", status: 200 },
+    {
+      action: "features",
+      body: '{"type":"FeatureCollection","features":null}',
+      status: 200,
+    },
+  ];
+  for (const { action, body, status } of cases) {
+    const fetch = context.mock.method(
+      globalThis,
+      "fetch",
+      async () => new Response(status === 204 ? null : body, { status }),
+    );
+    await assert.rejects(call({ action, project: "p", dataset: "d" }), {
+      status,
+      code: "invalid_response",
+      uncertain: true,
+    });
+    fetch.mock.restore();
+  }
+});
+
+test("fetch rejection and interrupted success bodies remain transport failures", async (context) => {
+  const failure = new TypeError("connection reset");
+  const fetch = context.mock.method(globalThis, "fetch", async () => {
+    throw failure;
+  });
+  await assert.rejects(call({ action: "datasets" }), {
+    status: 0,
+    uncertain: true,
+    code: undefined,
+  });
+  fetch.mock.mockImplementation(
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("{"));
+            controller.error(failure);
+          },
+        }),
+      ),
+  );
+  await assert.rejects(call({ action: "datasets" }), {
+    status: 0,
+    uncertain: true,
+    code: undefined,
+  });
+});
+
 test("source-rejection details preserve the definite current-attempt contract", async () => {
   const original = globalThis.fetch;
   try {

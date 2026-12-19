@@ -39,8 +39,8 @@ export type ConsoleClient = Pick<
   | "deleteProject"
 > & {
   /** The HTTP adapter returns metadata, not a stateful SDK Workspace handle. */
-  createWorkspace(project: string): Promise<{ info: WorkspaceInfo }>;
-  restore(project: string, revision: bigint): Promise<{ info: WorkspaceInfo }>;
+  createWorkspace(project: string): Promise<WorkspaceInfo>;
+  restore(project: string, revision: bigint): Promise<WorkspaceInfo>;
   setMember(
     project: string,
     subject: string,
@@ -290,9 +290,7 @@ export function consoleClient(sid: string): ConsoleClient {
       call("workspace_summary", { project, workspace }),
     commitSummary: (project, revision) =>
       call("commit_summary", { project, revision }),
-    createWorkspace: async (project) => ({
-      info: await call<WorkspaceInfo>("create_workspace", { project }),
-    }),
+    createWorkspace: (project) => call("create_workspace", { project }),
     features: (project, dataset, p = {}) =>
       call("features", { ...p, project, dataset }),
     save: (project, workspace, expectedWorkspaceVersion, values) =>
@@ -348,9 +346,7 @@ export function consoleClient(sid: string): ConsoleClient {
       call("history", { project, after, limit }),
     commit: (project, revision, p = {}) =>
       call("commit", { project, revision, after: p.after, limit: p.limit }),
-    restore: async (project, revision) => ({
-      info: await call<WorkspaceInfo>("restore", { project, revision }),
-    }),
+    restore: (project, revision) => call("restore", { project, revision }),
     audit: (project, after = 0n, limit) =>
       call("audit", { project, after, limit }),
     setMember: async (project, subject, role, currentPassword) => {

@@ -2,6 +2,8 @@
 
 This SDK uses API Keys and the current GeoLedger gRPC protocol. Import the public package entry point; browser applications use their BFF. See [the API guide](../../docs/api.md) for business examples. Upgrade the server and clients together for this release.
 
+The `Client` constructor's `timeoutMs` defaults to 30,000 milliseconds per RPC. It must be finite, greater than zero and at most 2,147,483,647. Invalid values cause a synchronous `GeoLedgerError` with code `invalid_argument`.
+
 `GeoLedgerError.code` uses `deadline_exceeded` for deadlines. Transport `OutOfRange` and `ResourceExhausted` use `resource_exhausted` with `uncertain=true`; a codec or message-budget failure does not establish whether a write committed. Decoded business details keep their own code.
 
 A source-data rejection returns `publication_attempt_rejected` over gRPC `InvalidArgument` (HTTP 400), with `uncertain=false` for this attempt. A first `Workspace.publish` releases the intent and allows correcting the saved draft. If an earlier attempt remains unknown, the same rejection keeps the original pending intent and blocks edits. Authorization and input failures during recovery also keep the intent. Only a trusted `workspace_version_conflict` can release a previously unknown intent; merge conflicts depend on the current HEAD and do not settle an older queued attempt.

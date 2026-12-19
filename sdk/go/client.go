@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -165,6 +166,9 @@ func DialWithOptions(endpoint, apiKey string, options DialOptions) (*Client, err
 	if err != nil || u.Hostname() == "" || u.Port() == "" || (u.Scheme != "http" && u.Scheme != "https") || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return nil, invalid("endpoint must be http(s)://host:port")
 	}
+	if _, err := strconv.ParseUint(u.Port(), 10, 16); err != nil {
+		return nil, invalid("endpoint port must be between 0 and 65535")
+	}
 	if len(apiKey) != 68 || !strings.HasPrefix(apiKey, "glk_") || strings.IndexFunc(apiKey[4:], func(r rune) bool { return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'f') }) >= 0 || timeout <= 0 {
 		return nil, invalid("API Key and positive timeout required")
 	}
@@ -197,8 +201,17 @@ func DialWithOptions(endpoint, apiKey string, options DialOptions) (*Client, err
 
 // Close releases the connection and interrupts outstanding RPCs. It also makes
 // Workspace handles using this Client unusable for further service operations.
-// Coordinate shutdown with callers; Close does not wait for their work to finish.
-func (c *Client) Close() error { c.closed.Store(true); return c.conn.Close() }
+// Coordinate shutdown with callers. Close does not wait for their work to finish.
+// Repeated calls return an invalid_argument error.
+func (c *Client) Close() error {
+	if c.closed.Swap(true) {
+		return invalid("client is closed")
+	}
+	if err := c.conn.Close(); err != nil {
+		return &Error{Code: "unavailable", Message: "could not close client connection"}
+	}
+	return nil
+}
 func call[Request any, Reply proto.Message](c *Client, ctx context.Context, rpc func(context.Context, *Request, ...grpc.CallOption) (Reply, error), request *Request, output any) error {
 	if ctx == nil {
 		return invalid("context is required")
@@ -417,6 +430,9 @@ func (c *Client) RenameDataset(ctx context.Context, project, dataset, name strin
 	e := call(c, ctx, c.rpc.RenameDataset, &pb.RenameDatasetRequest{Project: project, Dataset: dataset, Name: name}, &r)
 	return r, e
 }
+
+// DeleteDataset deletes a dataset when confirmName exactly matches its current
+// name. For a registered PostGIS dataset, the source table is preserved.
 func (c *Client) DeleteDataset(ctx context.Context, project, dataset, confirmName string) error {
 	var r struct{ OK bool }
 	return call(c, ctx, c.rpc.DeleteDataset, &pb.DeleteDatasetRequest{Project: project, Dataset: dataset, ConfirmName: confirmName}, &r)
@@ -525,6 +541,11 @@ func (c *Client) Commit(ctx context.Context, project string, revision int64, pag
 	e := call(c, ctx, c.rpc.Commit, &pb.CommitRequest{Project: project, Revision: revision, After: page.After, Limit: limit(page.Limit)}, &r)
 	return r, e
 }
+
+// Audit lists a project's audit events by ascending event ID. Only the project
+// owner can read these events. Start with after set to zero and pass the value
+// of NextAfter back unchanged to continue. Each call reads its own snapshot.
+// Set n to zero to use the server's default page size.
 func (c *Client) Audit(ctx context.Context, project string, after, n int64) (AuditPage, error) {
 	var r AuditPage
 	e := call(c, ctx, c.rpc.Audit, &pb.HistoryRequest{Project: project, After: after, Limit: limit(n)}, &r)

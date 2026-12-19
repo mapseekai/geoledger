@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -353,6 +354,60 @@ class PolicyTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
+    def test_osgeo_intermittent_forbidden(self):
+        url = 'https://download.osgeo.org/osgeo4w/v2/test.tar.bz2'
+        def failure(code):
+            return installer.urllib.error.HTTPError(url, code, 'failed', {}, None)
+
+        with patch.object(installer.time, 'sleep') as sleep, \
+             patch.object(installer.urllib.request, 'urlopen') as request:
+            request.side_effect = [failure(403), io.BytesIO(b'ok')]
+            with installer.open_package(url) as response:
+                self.assertEqual(response.read(), b'ok')
+            sleep.assert_called_once_with(1)
+            for code, attempts in ((403, 5), (404, 1)):
+                request.reset_mock()
+                request.side_effect = failure(code)
+                with self.assertRaises(installer.urllib.error.HTTPError):
+                    installer.open_package(url)
+                self.assertEqual(request.call_count, attempts)
+
+    def test_only_verified_downloads_enter_persistent_cache(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w:bz2') as output:
+            dll = tarfile.TarInfo('bin/mod_spatialite.dll')
+            dll.size = 1
+            output.addfile(dll, io.BytesIO(b'x'))
+        payload = data.getvalue()
+        package = {
+            'name': 'libspatialite', 'version': 'test', 'requires': [],
+            'url': 'https://download.osgeo.org/osgeo4w/v2/test.tar.bz2',
+            'bytes': len(payload), 'sha256': hashlib.sha256(payload).hexdigest(),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache, destination, manifest = root / 'cache', root / 'app', root / 'lock.json'
+            archive = cache / 'test.tar.bz2'
+            manifest.write_text(json.dumps({'schema': 1, 'platform': 'windows-x86_64',
+                                            'packages': [package]}))
+            def install(target):
+                with patch.object(sys, 'argv', ['install', '--manifest', str(manifest),
+                                               '--cache-dir', str(cache), '--destination', str(target)]):
+                    installer.main()
+
+            with patch.object(installer.urllib.request, 'urlopen', return_value=io.BytesIO(payload[:5])):
+                with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                    install(destination)
+            self.assertFalse(destination.exists())
+            self.assertEqual(list(cache.iterdir()), [])
+            archive.write_bytes(b'x' * len(payload))
+            with patch.object(installer.urllib.request, 'urlopen', return_value=io.BytesIO(payload)) as download:
+                install(destination)
+                install(root / 'second')
+                download.assert_called_once()
+            self.assertEqual(archive.read_bytes(), payload)
+            self.assertEqual((destination / 'bin/mod_spatialite.dll').read_bytes(), b'x')
+
     def test_archive_traversal_and_links_rejected(self):
         for name, link in (('../escape', False), ('C:/escape', False), ('bin/link', True)):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
@@ -387,8 +442,14 @@ class BuildEnvironmentTests(unittest.TestCase):
 
     def report(self):
         value = report()
-        value['Results'].append({'Class': 'lang-pkgs', 'Type': 'node-pkg',
-                                 'Packages': [{'Name': 'npm'}, {'Name': 'typescript'}]})
+        lock = json.loads((ROOT / '.security/node-build.lock.json').read_text())
+        value['Results'].append({'Class': 'lang-pkgs', 'Type': 'cargo', 'Target': 'opt/pnpm/Cargo.lock',
+                                 'Packages': [{'Name': 'pnpm-cli', 'Version': lock['cargo']['cli_version']}]})
+        value['Results'].append({'Class': 'lang-pkgs', 'Type': 'node-pkg', 'Packages': [
+            {'Name': 'pnpm', 'Version': lock['pnpm']['version'], 'FilePath': 'opt/pnpm/package.json'},
+            {'Name': 'tar', 'Version': lock['tar'], 'FilePath': 'opt/pnpm/dist/node_modules/tar/package.json'},
+            {'Name': 'typescript'},
+        ]})
         return value
     def test_unnamed_graph_root_is_not_a_dependency(self):
         value = self.report()
@@ -404,17 +465,27 @@ class BuildEnvironmentTests(unittest.TestCase):
         value['Results'][1]['Vulnerabilities'] = [{'VulnerabilityID': 'TEST-ROOT', 'PkgName': 'native', 'Severity': 'HIGH'}]
         with self.assertRaisesRegex(ValueError, 'blocking HIGH/CRITICAL'):
             gate.validate_report(value, 'combined-build')
-    def test_builder_requires_actual_npm_and_compiler_inventory(self):
+    def test_builder_requires_actual_pnpm_tar_and_compiler_inventory(self):
         value = self.report()
         gate.validate_report(value, 'console-build')
-        for package in ('npm', 'typescript'):
+        for package in ('pnpm', 'tar', 'typescript'):
             damaged = copy.deepcopy(value)
             damaged['Results'][-1]['Packages'] = [p for p in damaged['Results'][-1]['Packages'] if p['Name'] != package]
             with self.subTest(package=package), self.assertRaises(ValueError):
                 gate.validate_report(damaged, 'console-build')
+    def test_pnpm_native_inventory_and_version_are_required(self):
+        value = self.report()
+        value['Results'][-2]['Target'] = 'other/Cargo.lock'
+        with self.assertRaisesRegex(ValueError, 'native inventory'):
+            gate.validate_report(value, 'console-build')
+        value = self.report()
+        value['Results'][-1]['Packages'][1]['Version'] = '7.5.22'
+        with self.assertRaisesRegex(ValueError, 'pnpm/tar/compiler'):
+            gate.validate_report(value, 'console-build')
+
     def test_high_vulnerability_in_builder_blocks_even_if_runtime_is_clean(self):
         value = self.report()
-        value['Results'][-1]['Vulnerabilities'] = [{'VulnerabilityID': 'TEST-BUILDER', 'PkgName': 'npm', 'Severity': 'HIGH'}]
+        value['Results'][-1]['Vulnerabilities'] = [{'VulnerabilityID': 'TEST-BUILDER', 'PkgName': 'tar', 'Severity': 'HIGH'}]
         with self.assertRaises(ValueError): gate.validate_report(value, 'console-build')
     def test_rust_builder_requires_rust_inventory(self):
         gate.validate_report(report(), 'server-build')
@@ -442,6 +513,33 @@ class BuildEnvironmentTests(unittest.TestCase):
         with self.assertRaises(ValueError): policy.check(files)
 
 
+class NodeToolchainPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.lock = json.loads((ROOT / '.security/node-build.lock.json').read_text())
+        self.recipe = (ROOT / 'Dockerfile').read_text()
+
+    def test_both_executables_and_native_inventory_are_bound(self):
+        policy.check_node_lock(self.lock, self.recipe)
+        for key in ('amd64', 'arm64'):
+            missing = copy.deepcopy(self.lock)
+            del missing['executables'][key]
+            with self.subTest(arch=key), self.assertRaises(ValueError):
+                policy.check_node_lock(missing, self.recipe)
+        drift = self.recipe.replace(self.lock['cargo']['sha256'], 'f' * 64)
+        with self.assertRaisesRegex(ValueError, 'native inventory checksum'):
+            policy.check_node_lock(self.lock, drift)
+
+    def test_script_phase_cannot_trigger_reinstallation(self):
+        recipe = self.recipe.replace('PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=error', 'PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN=install')
+        with self.assertRaisesRegex(ValueError, 'reinstall'):
+            policy.check_node_lock(self.lock, recipe)
+
+    def test_tool_must_be_checked_before_install(self):
+        recipe = self.recipe.replace('node /opt/build-policy/verify-node-build.cjs', 'pnpm --version')
+        with self.assertRaisesRegex(ValueError, 'before use'):
+            policy.check_node_lock(self.lock, recipe)
+
+
 class CompilerBootstrapTests(unittest.TestCase):
     def setUp(self):
         self.lock = json.loads((ROOT / '.security/typescript-build.lock.json').read_text())
@@ -463,7 +561,7 @@ class CompilerBootstrapTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.check_compiler_lock(self.lock, self.modules, ['99.0.0', self.lock['version']], self.recipe)
     def test_install_scripts_cannot_execute_unpatched_binary(self):
-        self.recipe = self.recipe.replace('npm ci --ignore-scripts', 'npm ci')
+        self.recipe = self.recipe.replace('install --frozen-lockfile --ignore-scripts', 'install --frozen-lockfile')
         with self.assertRaises(ValueError): self.check()
 
 
@@ -478,9 +576,10 @@ class NativeImageInventoryTests(unittest.TestCase):
         broken['Results'] = [r for r in broken['Results'] if r.get('Type') != 'cargo']
         with self.assertRaisesRegex(ValueError, 'Rust dependency inventory'):
             gate.validate_report(broken, 'combined')
-        with self.assertRaisesRegex(ValueError, 'npm/compiler inventory'):
+        with self.assertRaisesRegex(ValueError, 'pnpm/tar/compiler inventory'):
             gate.validate_report(value, 'combined-build')
-        value['Results'][-1]['Packages'] += [{'Name': 'npm'}, {'Name': 'typescript'}]
+        value = BuildEnvironmentTests().report()
+        value['Results'][-1]['Packages'].append({'Name': 'next'})
         gate.validate_report(value, 'combined-build')
 
     def test_alpine_native_components_are_required_not_just_any_os_packages(self):
@@ -620,6 +719,79 @@ class ProductionRoleTests(unittest.TestCase):
 resume = load('resume', 'release-resume.py')
 
 class ReleaseResumeTests(unittest.TestCase):
+    def test_pypi_requires_valid_metadata_unless_version_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / 'dist'
+            dist.mkdir()
+            wheel = dist / 'client.whl'
+            wheel.write_bytes(b'pending wheel')
+            output = root / 'output'
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
+                for body in (b'', b'{', b'null', b'{}', b'{"urls":{}}'):
+                    with self.subTest(body=body), patch.object(resume, 'fetch', return_value=body):
+                        with self.assertRaises(ValueError):
+                            resume.pypi(dist, '0.3.0-alpha.2')
+                        self.assertFalse(output.exists())
+                        self.assertEqual(wheel.read_bytes(), b'pending wheel')
+                not_found = resume.urllib.error.HTTPError('https://pypi.org', 404, 'Not found', None, None)
+                with patch.object(resume.urllib.request, 'urlopen', side_effect=not_found):
+                    resume.pypi(dist, '0.3.0-alpha.2')
+                self.assertEqual(output.read_text(), 'pending=true\n')
+                output.unlink()
+                with patch.object(resume, 'fetch', return_value=b'{"urls":[]}'):
+                    resume.pypi(dist, '0.3.0-alpha.2')
+                self.assertEqual(output.read_text(), 'pending=true\n')
+                self.assertEqual(wheel.read_bytes(), b'pending wheel')
+
+    def test_pypi_rejects_malformed_file_entries_before_pruning(self):
+        data = self.archive()
+        existing = {
+            'filename': 'client.tar.gz',
+            'url': 'https://example.test/file',
+            'digests': {'sha256': hashlib.sha256(data).hexdigest()},
+        }
+        other = {**existing, 'filename': 'other.whl'}
+        invalid_entries = {
+            'non-object': None,
+            'null filename': {**other, 'filename': None},
+            'empty filename': {**other, 'filename': ''},
+            'blank filename': {**other, 'filename': ' '},
+            'POSIX path': {**other, 'filename': '../other.whl'},
+            'Windows path': {**other, 'filename': r'..\other.whl'},
+            'Windows drive-relative path': {**other, 'filename': 'C:other.whl'},
+            'trailing whitespace': {**other, 'filename': 'other.whl '},
+            'internal whitespace': {**other, 'filename': 'other file.whl'},
+            'NUL byte': {**other, 'filename': 'other\x00.whl'},
+            'control character': {**other, 'filename': 'other\x7f.whl'},
+            'dot filename': {**other, 'filename': '.'},
+            'dot-dot filename': {**other, 'filename': '..'},
+            'missing URL and digest': {'filename': 'other.whl'},
+            'HTTP URL': {**other, 'url': 'http://example.test/file'},
+            'missing hostname': {**other, 'url': 'https:///file'},
+            'whitespace hostname': {**other, 'url': 'https:// /file'},
+            'invalid port': {**other, 'url': 'https://example.test:invalid/file'},
+            'missing digest': {**other, 'digests': {}},
+            'short digest': {**other, 'digests': {'sha256': 'a' * 63}},
+            'nonhex digest': {**other, 'digests': {'sha256': 'g' * 64}},
+            'duplicate filename': existing,
+        }
+        for defect, entry in invalid_entries.items():
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                dist = root / 'dist'
+                dist.mkdir()
+                path = dist / existing['filename']
+                path.write_bytes(data)
+                output = root / 'output'
+                body = json.dumps({'urls': [existing, entry]}).encode()
+                with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch.object(resume, 'fetch', side_effect=[body, data]) as fetch:
+                    with self.assertRaises(ValueError):
+                        resume.pypi(dist, '0.3.0-alpha.2')
+                fetch.assert_called_once()
+                self.assertFalse(output.exists())
+                self.assertEqual(path.read_bytes(), data)
+
     def archive(self, value=b'client', mtime=1):
         import io, tarfile
         output = io.BytesIO()
@@ -652,13 +824,17 @@ class ReleaseResumeTests(unittest.TestCase):
             with self.assertRaises(ValueError): resume.go('test/repo', 'v1', 'b' * 40)
 
     def test_pypi_partial_upload_only_keeps_missing_files(self):
-        import hashlib, os
         data = self.archive()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); dist = root / 'dist'; dist.mkdir()
             (dist / 'client.tar.gz').write_bytes(data)
             (dist / 'client.whl').write_bytes(b'pending wheel')
-            metadata = json.dumps({'urls': [{'filename': 'client.tar.gz', 'url': 'https://example.test/file', 'digests': {'sha256': hashlib.sha256(data).hexdigest()}}]}).encode()
+            entry = {
+                'filename': 'client.tar.gz',
+                'url': 'https://example.test/file',
+                'digests': {'sha256': hashlib.sha256(data).hexdigest()},
+            }
+            metadata = json.dumps({'urls': [entry, {**entry, 'filename': 'other.whl'}]}).encode()
             with patch.object(resume, 'fetch', side_effect=[metadata, data]), patch.dict(os.environ, GITHUB_OUTPUT=str(root / 'output')):
                 resume.pypi(dist, '0.3.0-alpha.2')
             self.assertEqual([p.name for p in dist.iterdir()], ['client.whl'])
@@ -679,7 +855,6 @@ class ReleaseResumeTests(unittest.TestCase):
                 write.assert_not_called()
 
     def test_existing_python_release_skips_only_after_verification(self):
-        import hashlib, os
         data = self.archive()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); dist = root / 'dist'; dist.mkdir()
@@ -687,6 +862,7 @@ class ReleaseResumeTests(unittest.TestCase):
             metadata = json.dumps({'urls': [{'filename': 'client.tar.gz', 'url': 'https://example.test/file', 'digests': {'sha256': hashlib.sha256(data).hexdigest()}}]}).encode()
             with patch.object(resume, 'fetch', side_effect=[metadata, data]), patch.dict(os.environ, GITHUB_OUTPUT=str(root / 'output')):
                 resume.pypi(dist, '0.3.0-alpha.2')
+            self.assertEqual(list(dist.iterdir()), [])
             self.assertEqual((root / 'output').read_text(), 'pending=false\n')
 
     def test_published_release_cannot_receive_missing_assets(self):

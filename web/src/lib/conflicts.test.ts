@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   mergeConflict,
   parseConflict,
+  parseLosslessJson,
   pointerForProperty,
   attributeRows,
   choiceKind,
@@ -70,6 +71,10 @@ test("property pointers escape slash and tilde without conflating keys", () => {
   const result = mergeConflict(conflict, { "/properties/a~1b~0c": "current" });
   assert.equal(stringify(result!.feature.properties!["a/b~c"]), "2");
   assert.equal(stringify(result!.feature.properties!.plain), "2");
+  const row = attributeRows(conflict).find((row) => row.label === "a/b~c");
+  assert(row);
+  assert.equal(row.pointer, "/properties/a~1b~0c");
+  assert.equal(row.conflict, true);
 });
 
 test("stale resolutions require explicit whole-feature confirmation", () => {
@@ -99,6 +104,25 @@ test("conflict parsing preserves an own __proto__ property", () => {
   const result = mergeConflict(conflict, { "/properties/__proto__": "draft" })!;
   assert(Object.hasOwn(result.feature.properties!, "__proto__"));
   assert.equal(stringify(result.feature.properties!["__proto__"]), "3");
+});
+
+test("lossless JSON round trips Unicode keys, own properties and exact nested numbers", () => {
+  const input = String.raw`[{"__pr\u006fto__":{"__proto__":[18446744073709551615,1.00000000000000001e18,1e-400]},"\u0000\u0067eoledger_proto_key":"ordinary","\u8def\u7ebf":true}]`;
+  const parsed = parseLosslessJson(input);
+  assert(Array.isArray(parsed));
+  const object: unknown = parsed[0];
+  assert(object && typeof object === "object" && "__proto__" in object);
+  assert(Object.hasOwn(object, "__proto__"));
+  assert.equal(Object.getPrototypeOf(object), Object.prototype);
+  const roundTrip = stringify(parsed);
+  assert(roundTrip);
+  assert.deepEqual(parseLosslessJson(roundTrip), parsed);
+  assert.match(
+    roundTrip,
+    /\[18446744073709551615,1\.00000000000000001e18,1e-400\]/,
+  );
+  assert.match(roundTrip, /"\\u0000geoledger_proto_key":"ordinary"/);
+  assert.match(roundTrip, /"路线":true/);
 });
 
 const fieldConflict = () =>

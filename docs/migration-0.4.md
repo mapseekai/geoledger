@@ -127,4 +127,4 @@ let service = geoledger_server::Service::new_with_limits(app, limits);
 
 alpha.4 的固定源码恢复工作流、alpha.7 的一次性 SDK 补发 jobs，以及它们专属的脚本、测试和执行例外被删除。新的发布使用 [发布流程](release.md) 中的通用路径；旧版本信息保留在 Git 历史、变更记录和带日期的验证报告。保留历史记录不意味着当前程序仍执行旧版本兼容路径。
 
-依赖只做有明确依据的定向维护：rusqlite 0.41.1 / libsqlite3-sys 0.39.1、pulldown-cmark 0.13.6、rustix 1.1.6，chrono 替换为 time 0.3.55，Next.js 升为 16.4.6，Go 模块最低补丁为 1.27.4；TypeScript 原生编译器的 Linux amd64/arm64 重建锁也固定为该补丁，并更新、核验官方归档大小与摘要。实际解析版本以锁文件为准。Rust 1.89 是新构建要求；四生态依赖审计、原生 SQLite/PostGIS、SDK 和 Web 的验证按 [开发文档](development.md) 执行。更新源码和锁文件不代表线上实例已经部署更新。
+依赖只做有明确依据的定向维护：rusqlite 0.43.0 / libsqlite3-sys 0.40.0、serde_json 1.0.157、pulldown-cmark 0.13.6、rustix 1.1.6，chrono 替换为 time 0.3.55，Next.js 升为 16.4.6，Go SDK 最低补丁为 1.27.5，配套的 `golang.org/x/net` 为 0.64.0。TypeScript 原生编译器单独由 [Linux amd64/arm64 构建锁](../.security/typescript-build.lock.json) 固定 Go 工具链及归档大小与摘要。实际解析版本以锁文件为准。Rust 1.89 是新构建要求；四生态依赖审计、原生 SQLite/PostGIS、SDK 和 Web 的验证按 [开发文档](development.md) 执行。更新源码和锁文件不代表线上实例已经部署更新。

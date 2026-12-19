@@ -27,7 +27,7 @@ struct Args {
 }
 #[derive(Subcommand)]
 enum Command {
-    /// Show protocol version and storage backend.
+    /// Show the server version, storage backend and storage format version.
     Info,
     /// Invoke a business operation using ordinary JSON fields. '-' reads stdin.
     Call {
@@ -61,7 +61,14 @@ async fn main() {
     }
 }
 async fn run(a: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let api_key = read_api_key(std::env::var("GL_API_KEY").ok(), a.api_key_file)?;
+    let key = std::env::var_os("GL_API_KEY")
+        .map(|value| {
+            value
+                .into_string()
+                .map_err(|_| "GL_API_KEY must be valid Unicode")
+        })
+        .transpose()?;
+    let api_key = read_api_key(key, a.api_key_file)?;
     let message_limits =
         geoledger_client::MessageLimits::new(a.max_encoding_bytes, a.max_decoding_bytes)?;
     let (op, input) = match a.command {

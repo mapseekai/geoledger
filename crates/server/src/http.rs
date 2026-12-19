@@ -86,15 +86,7 @@ async fn call(State(s): State<Service>, Path(op): Path<String>, request: Request
         let permit = s.admit(&mut call, request.headers()).await?;
         let lease = s.responses.reserve(0)?;
         call.response_lease = Some(lease.clone());
-        let value = handle(&s, &mut call, &op, request, permit).await?;
-        let bytes =
-            serde_json::to_vec(&value).map_err(|_| Error::new(500, "response encoding failed"))?;
-        if bytes.len() > s.limits.max_response_bytes {
-            return Err(Error::new(
-                413,
-                "response exceeds byte budget; reduce page size",
-            ));
-        }
+        let bytes = handle(&s, &call, &op, request, permit).await?;
         lease.grow(bytes.len())?;
         lease.shrink(bytes.len());
         Ok((bytes, lease))
@@ -153,11 +145,11 @@ fn finish_response(
 }
 async fn handle(
     s: &Service,
-    call: &mut Call,
+    call: &Call,
     op: &str,
     request: Request,
     permit: ExecutionPermit,
-) -> Result<Value> {
+) -> Result<Vec<u8>> {
     let body = match tokio::time::timeout(
         s.limits
             .request_timeout
@@ -200,11 +192,25 @@ async fn handle(
         if !input.as_object().is_some_and(serde_json::Map::is_empty) {
             return Err(Error::new(400, "info requires an empty JSON object"));
         }
-        return Ok(
-            json!({"version":env!("CARGO_PKG_VERSION"),"backend":s.app.backend(),"format_version":geoledger_engine::FORMAT_VERSION,"platform_admin":call.identity.as_ref().is_some_and(|v|v.user.is_admin),"max_request_bytes":s.limits.max_request_bytes,"max_feature_bytes":0}),
-        );
+        let info = json!({"version":env!("CARGO_PKG_VERSION"),"backend":s.app.backend(),"format_version":geoledger_engine::FORMAT_VERSION,"platform_admin":call.identity.as_ref().is_some_and(|v|v.user.is_admin),"max_request_bytes":s.limits.max_request_bytes,"max_feature_bytes":0});
+        let bytes =
+            serde_json::to_vec(&info).map_err(|_| Error::new(500, "response encoding failed"))?;
+        if bytes.len() > s.limits.max_response_bytes {
+            return Err(Error::new(
+                413,
+                "response exceeds byte budget; reduce page size",
+            ));
+        }
+        return Ok(bytes);
     }
-    s.execute(call, input, None, permit).await
+    s.execute_with(
+        call,
+        input,
+        None,
+        permit,
+        Application::execute_authenticated_json,
+    )
+    .await
 }
 async fn ready(State(s): State<Service>) -> Response {
     if s.is_draining() {
@@ -377,21 +383,22 @@ async fn auth_call(State(s): State<Service>, Path(op): Path<String>, request: Re
             .clone()
             .with_response_limit(s.limits.max_response_bytes)
             .with_response_reservation(lease.reservation());
-        let deadline = call.started + s.limits.request_timeout;
+        let deadline = call
+            .started
+            .checked_add(s.limits.request_timeout)
+            .ok_or_else(|| Error::new(400, "invalid operation deadline"))?;
         let identity = call.identity.clone();
-        let value = tokio::task::spawn_blocking(move || {
+        let bytes = tokio::task::spawn_blocking(move || {
             let (_permit, _password_permit) = (permit, password_permit);
             let remaining = deadline.saturating_duration_since(std::time::Instant::now());
             if remaining.is_zero() {
                 return Err(Error::new(504, "operation deadline exceeded"));
             }
             app.with_timeout(remaining)
-                .auth_operation(identity.as_ref(), &op, input)
+                .auth_operation_json(identity.as_ref(), &op, input)
         })
         .await
         .map_err(|_| Error::new(500, "authentication unavailable"))??;
-        let bytes =
-            serde_json::to_vec(&value).map_err(|_| Error::new(500, "response encoding failed"))?;
         lease.grow(bytes.len())?;
         lease.shrink(bytes.len());
         Ok((bytes, lease))

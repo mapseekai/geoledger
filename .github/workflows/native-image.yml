@@ -1,0 +1,89 @@
+name: Native image acceptance
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - .security/**
+      - scripts/rebuild-typescript.cjs
+      - scripts/verify-node-build.cjs
+      - deploy/container.cjs
+      - '**/pnpm-lock.yaml'
+      - .github/workflows/native-image.yml
+permissions:
+  contents: read
+concurrency:
+  group: native-image-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            machine: x86_64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            machine: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 100
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build the exact PR head on a native runner
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(uname -m)" = "${{ matrix.machine }}"
+          docker build --platform "linux/$ARCH" --iidfile "$RUNNER_TEMP/image-id" \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" .
+      - name: Check runtime packages and exercise SQLite before and after restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(cat "$RUNNER_TEMP/image-id")
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
+          echo "source=$SOURCE_SHA platform=linux/$ARCH image=$image"
+          docker run --rm --entrypoint sh "$image" -ec '
+            package=$(apk list --installed libxml2)
+            echo "$package"
+            version=${package%% *}
+            version=${version#libxml2-}
+            test -n "$version"
+            case "$(apk version -t "$version" 2.13.9-r5)" in
+              "="|">") ;;
+              *) exit 1 ;;
+            esac
+          '
+          umask 077
+          root=$(mktemp -d)
+          cleanup() {
+            if [ -n "${container:-}" ]; then docker rm -fv "$container"; fi
+            docker image rm "$image"
+            rm -rf "$root"
+          }
+          trap cleanup EXIT
+          python3 -m venv "$root/sdk"
+          "$root/sdk/bin/pip" install --no-cache-dir ./sdk/python
+          GL_WEB_SESSION_SECRET=$(openssl rand -hex 48)
+          export GL_WEB_SESSION_SECRET
+          container=$(docker run -d --env GL_WEB_SESSION_SECRET -p 127.0.0.1::7881 -p 127.0.0.1::7882 "$image")
+          for phase in initial restart; do
+            if [ "$phase" = restart ]; then docker restart "$container"; fi
+            timeout 120 bash -ec 'until [ "$(docker inspect --format "{{.State.Health.Status}}" "$1")" = healthy ]; do sleep 2; done' _ "$container"
+            if [ "$phase" = initial ]; then
+              docker exec "$container" sh -c 'cat /data/initial-admin-*.json' > "$root/initial-admin-test.json"
+              http=$(docker port "$container" 7881/tcp)
+              python3 scripts/auth_test_support.py --base "http://$http" --data-dir "$root" --output "$root/api-key"
+            fi
+            export GL_ENDPOINT="http://$(docker port "$container" 7882/tcp)"
+            export GL_API_KEY_FILE="$root/api-key"
+            export GL_TEST_MEMBER_ID=$(cat "$root/api-key.member-id")
+            "$root/sdk/bin/python" sdk/python/tests/smoke.py
+          done

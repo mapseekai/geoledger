@@ -14,6 +14,8 @@ from pathlib import Path, PurePosixPath
 import shutil
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 
@@ -35,6 +37,29 @@ def extract(source: Path, target: Path) -> None:
                     shutil.copyfileobj(stream, output)
             else:
                 raise ValueError(f'unsupported archive member: {member.name}')
+
+
+def verified(archive: Path, package: dict) -> bool:
+    if not archive.is_file() or archive.stat().st_size != package['bytes']:
+        return False
+    with archive.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest() == package['sha256']
+
+
+def open_package(url: str):
+    request = urllib.request.Request(url, headers={
+        'User-Agent': 'GeoLedger-SpatiaLite-installer/1 (+https://github.com/mapseekai/geoledger)',
+    })
+    for delay in (1, 2, 4, 8):
+        try:
+            return urllib.request.urlopen(request, timeout=90)
+        except urllib.error.HTTPError as error:
+            if error.code != 403:
+                raise
+            error.close()
+            print(f'OSGeo4W returned 403 for {url}, retrying in {delay}s', flush=True)
+            time.sleep(delay)
+    return urllib.request.urlopen(request, timeout=90)
 
 
 def main() -> None:
@@ -65,16 +90,14 @@ def main() -> None:
             if not url.startswith('https://download.osgeo.org/osgeo4w/v2/'):
                 raise ValueError('untrusted download origin')
             archive = cache / url.rsplit('/', 1)[1]
-            if not archive.exists():
-                with urllib.request.urlopen(url, timeout=90) as response, archive.open('wb') as output:
-                    shutil.copyfileobj(response, output)
-            with archive.open('rb') as source:
-                sha = hashlib.sha256()
-                while data := source.read(1024 * 1024):
-                    sha.update(data)
-                digest = sha.hexdigest()
-            if archive.stat().st_size != package['bytes'] or digest != package['sha256']:
-                raise ValueError(f'checksum mismatch: {package["name"]}')
+            if not verified(archive, package):
+                with tempfile.TemporaryDirectory(dir=cache) as download:
+                    pending = Path(download) / archive.name
+                    with open_package(url) as response, pending.open('wb') as output:
+                        shutil.copyfileobj(response, output)
+                    if not verified(pending, package):
+                        raise ValueError(f'checksum mismatch: {package["name"]}')
+                    pending.replace(archive)
             extract(archive, stage)
             print(f'Verified {package["name"]} {package["version"]}', flush=True)
         if not (stage / 'bin/mod_spatialite.dll').is_file():

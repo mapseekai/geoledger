@@ -4,6 +4,7 @@ mod input;
 use crate::repository::CredentialRepository;
 use crate::{Application, Error, Result, bad, missing, text};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use input::{Authorized, Command};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -191,26 +192,16 @@ fn dummy_hash() -> Result<&'static str> {
         .map(String::as_str)
         .ok_or_else(|| Error::new(500, "password verification unavailable"))
 }
-fn string<'a>(input: &'a Value, field: &str) -> Result<&'a str> {
-    input.get(field).and_then(Value::as_str).ok_or_else(bad)
-}
-fn optional_text(input: &Value, field: &str, max: usize) -> Result<Option<String>> {
-    match input.get(field) {
-        None => Ok(None),
-        Some(Value::String(s)) => {
-            if s.len() > max || s.chars().any(char::is_control) {
-                return Err(bad());
-            }
-            Ok(Some(s.clone()))
-        }
-        _ => Err(bad()),
+fn display_name(value: &str) -> Result<String> {
+    if value.len() > 256 || value.chars().any(char::is_control) {
+        return Err(bad());
     }
+    Ok(value.into())
 }
-fn expiry(input: &Value) -> Result<Option<String>> {
-    let Some(v) = input.get("expires_at").filter(|v| !v.is_null()) else {
-        return Ok(None);
-    };
-    expiry_at(v.as_str().ok_or_else(bad)?, OffsetDateTime::now_utc()).map(Some)
+fn expiry(value: Option<&str>) -> Result<Option<String>> {
+    value
+        .map(|v| expiry_at(v, OffsetDateTime::now_utc()))
+        .transpose()
 }
 fn expiry_at(value: &str, current: OffsetDateTime) -> Result<String> {
     // RFC 3339 permits :60, but credential expiry does not: silently mapping it
@@ -236,13 +227,9 @@ fn expiry_at(value: &str, current: OffsetDateTime) -> Result<String> {
     }
     Ok(normalized)
 }
-fn page(input: &Value) -> Result<(&str, i64)> {
-    let after = input
-        .get("after")
-        .map_or(Ok(""), |v| v.as_str().ok_or_else(bad))?;
-    let limit = input
-        .get("limit")
-        .map_or(Ok(50), |v| v.as_i64().ok_or_else(bad))?;
+fn page(after: Option<&str>, limit: Option<i64>) -> Result<(&str, i64)> {
+    let after = after.unwrap_or("");
+    let limit = limit.unwrap_or(50);
     if after.len() > 128 || !(1..=100).contains(&limit) {
         return Err(bad());
     }
@@ -338,14 +325,44 @@ fn scoped_user(actor: &User, id: &str) -> Result<()> {
         Ok(())
     }
 }
+fn scoped_key(
+    t: &mut (impl CredentialRepository + ?Sized),
+    actor: &User,
+    id: &str,
+) -> Result<ApiKey> {
+    let key = t.auth_key(id)?.ok_or_else(missing)?;
+    scoped_user(actor, &key.user_id)?;
+    Ok(key)
+}
 impl Application {
     /// Public transport entry point accepts only a database-authenticated identity.
     pub fn execute_authenticated(
         &self,
         identity: &AuthenticatedIdentity,
         operation: &str,
-        mut input: Value,
+        input: Value,
     ) -> Result<Value> {
+        self.execute_authenticated_response(identity, operation, input)
+            .map(|(value, _)| value)
+    }
+
+    /// Execute an authenticated business operation and return its pre-commit JSON bytes.
+    pub fn execute_authenticated_json(
+        &self,
+        identity: &AuthenticatedIdentity,
+        operation: &str,
+        input: Value,
+    ) -> Result<Vec<u8>> {
+        self.execute_authenticated_response(identity, operation, input)
+            .map(|(_, bytes)| bytes)
+    }
+
+    fn execute_authenticated_response(
+        &self,
+        identity: &AuthenticatedIdentity,
+        operation: &str,
+        mut input: Value,
+    ) -> Result<(Value, Vec<u8>)> {
         let started = std::time::Instant::now();
         let verified = if matches!(identity.proof, Proof::Session(_))
             && matches!(operation, "set_member" | "remove_member")
@@ -369,16 +386,13 @@ impl Application {
             None
         };
         let remaining = self.timeout.saturating_sub(started.elapsed());
-        self.clone()
-            .with_timeout(remaining)
-            .execute_encoded(
-                &identity.user.id,
-                operation,
-                input,
-                Some(identity),
-                verified.as_ref(),
-            )
-            .map(|(value, _)| value)
+        self.clone().with_timeout(remaining).execute_encoded(
+            &identity.user.id,
+            operation,
+            input,
+            Some(identity),
+            verified.as_ref(),
+        )
     }
 
     pub fn bootstrap_needed(&self) -> Result<bool> {
@@ -479,69 +493,42 @@ impl Application {
         operation: &str,
         input: Value,
     ) -> Result<Value> {
+        self.auth_response(identity, operation, input)
+            .map(|(value, _)| value)
+    }
+
+    /// Execute a private authentication operation and return its pre-commit JSON bytes.
+    pub fn auth_operation_json(
+        &self,
+        identity: Option<&AuthenticatedIdentity>,
+        operation: &str,
+        input: Value,
+    ) -> Result<Vec<u8>> {
+        self.auth_response(identity, operation, input)
+            .map(|(_, bytes)| bytes)
+    }
+
+    fn auth_response(
+        &self,
+        identity: Option<&AuthenticatedIdentity>,
+        operation: &str,
+        input: Value,
+    ) -> Result<(Value, Vec<u8>)> {
         let deadline = Deadline::new(self.timeout)?;
-        input::validate(operation, &input)?;
-        if operation == "login_password" {
-            let name = string(&input, "username")?;
-            let supplied = string(&input, "password")?;
-            let mut t = self.storage.begin(true, deadline.remaining()?)?;
-            let record = match username(name) {
-                Ok(name) => t.auth_username(&name)?,
-                Err(_) => None,
-            };
-            deadline.remaining()?;
-            t.commit()?;
-            let hash = record
-                .as_ref()
-                .filter(|u| u.user.status == "active")
-                .map(|u| u.password_hash.as_str())
-                .unwrap_or(dummy_hash()?);
-            let correct = verify(supplied, hash);
-            deadline.remaining()?;
-            let record = record
-                .filter(|u| u.user.status == "active" && correct)
-                .ok_or_else(unauthenticated)?;
-            let mut t = self.storage.begin(false, deadline.remaining()?)?;
-            t.lock_credentials()?;
-            let current = active(t.as_mut(), &record.user.id)?;
-            if current.password_hash != record.password_hash
-                || current.credential_version != record.credential_version
-            {
-                return Err(unauthenticated());
+        let command = match input::parse(operation, &input)? {
+            Command::LoginPassword(request) => {
+                return self.login_password(&deadline, request.username, request.password);
             }
-            let result = new_session(t.as_mut(), &current, None)?;
-            t.auth_audit(&current.user.id, "login_password", &current.user.id, &now())?;
-            crate::codec::encode_limited(
-                &result,
-                self.response_limit,
-                self.response_reservation.clone(),
-            )?;
-            deadline.remaining()?;
-            t.commit()?;
-            return Ok(result);
-        }
-        if operation == "login_api_key" {
-            let key = string(&input, "api_key")?;
-            if !valid_secret(key, "glk_") {
-                return Err(unauthenticated());
+            Command::LoginApiKey(request) => {
+                return self.login_api_key(&deadline, request.api_key);
             }
-            let mut t = self.storage.begin(false, deadline.remaining()?)?;
-            t.lock_credentials()?;
-            let (user, _, key) = resolve(t.as_mut(), &Proof::ApiKey(digest(key)))?;
-            let result = new_session(t.as_mut(), &user, key.map(|k| k.id))?;
-            t.auth_audit(&user.user.id, "login_api_key", &user.user.id, &now())?;
-            crate::codec::encode_limited(
-                &result,
-                self.response_limit,
-                self.response_reservation.clone(),
-            )?;
-            deadline.remaining()?;
-            t.commit()?;
-            return Ok(result);
-        }
+            Command::Authorized(command) => command,
+        };
         let identity = identity.ok_or_else(unauthenticated)?;
-        let read_only = matches!(operation, "me" | "list_users" | "list_api_keys");
-        let sensitive = !matches!(operation, "me" | "logout" | "list_users" | "list_api_keys");
+        let read_only = matches!(
+            command,
+            Authorized::Me | Authorized::ListUsers(_) | Authorized::ListApiKeys(_)
+        );
         let mut initial = self.storage.begin(true, deadline.remaining()?)?;
         let (actor, session, _) = resolve(initial.as_mut(), &identity.proof)?;
         let read = if read_only {
@@ -552,39 +539,36 @@ impl Application {
             None
         };
         if actor.user.must_change_password
-            && !matches!(operation, "me" | "logout" | "change_password")
+            && !matches!(
+                command,
+                Authorized::Me | Authorized::Logout | Authorized::ChangePassword(_)
+            )
         {
             return Err(Error::new(403, "password change required"));
         }
-        if sensitive {
-            let correct = verify(
-                input
-                    .get("current_password")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                &actor.password_hash,
-            );
+        if let Some(current_password) = command.current_password() {
+            let correct = verify(current_password, &actor.password_hash);
             deadline.remaining()?;
             if !correct {
                 return Err(Error::new(403, "current password verification required"));
             }
         }
         // Password work never holds the global mutation lock or a database transaction.
-        let password_hash = match operation {
-            "create_user" => Some(hash_password(string(&input, "password")?)?),
-            "change_password" | "reset_password" => {
-                Some(hash_password(string(&input, "new_password")?)?)
+        let password_hash = match &command {
+            Authorized::CreateUser(input) => Some(hash_password(input.password)?),
+            Authorized::ChangePassword(input) => {
+                let hash = hash_password(input.new_password)?;
+                if input.new_password == input.current_password {
+                    return Err(Error::new(
+                        400,
+                        "new password must differ from current password",
+                    ));
+                }
+                Some(hash)
             }
+            Authorized::ResetPassword(input) => Some(hash_password(input.new_password)?),
             _ => None,
         };
-        if operation == "change_password"
-            && string(&input, "new_password")? == string(&input, "current_password")?
-        {
-            return Err(Error::new(
-                400,
-                "new password must differ from current password",
-            ));
-        }
         deadline.remaining()?;
         let (mut t, actor, session) = if let Some(t) = read {
             (t, actor, session)
@@ -603,40 +587,39 @@ impl Application {
         t.set_response_reservation(self.response_reservation.clone());
         let time = now();
         let mut resource = actor.user.id.clone();
-        let result = match operation {
-            "me" => json!(actor.user),
-            "logout" => {
+        let result = match command {
+            Authorized::Me => json!(actor.user),
+            Authorized::Logout => {
                 let s = session.ok_or_else(forbidden)?;
                 t.auth_delete_session(&s.id)?;
                 json!({"ok":true})
             }
-            "list_users" => {
+            Authorized::ListUsers(input) => {
                 if !actor.user.is_admin {
                     return Err(forbidden());
                 }
-                let (after, limit) = page(&input)?;
-                let status = input
-                    .get("status")
-                    .map_or(Ok(""), |v| v.as_str().ok_or_else(bad))?;
+                let (after, limit) = page(input.after, input.limit)?;
+                let status = input.status.unwrap_or("");
                 if !["", "active", "disabled", "deleted"].contains(&status) {
                     return Err(bad());
                 }
                 json!(t.auth_users(after, limit, status)?)
             }
-            "create_user" => {
+            Authorized::CreateUser(input) => {
                 if !actor.user.is_admin {
                     return Err(forbidden());
                 }
                 let user = UserRecord {
                     user: User {
                         id: Uuid::new_v4().to_string(),
-                        username: username(string(&input, "username")?)?,
-                        display_name: optional_text(&input, "display_name", 256)?
+                        username: username(input.username)?,
+                        display_name: input
+                            .display_name
+                            .map(display_name)
+                            .transpose()?
                             .unwrap_or_default(),
                         status: "active".into(),
-                        is_admin: input
-                            .get("is_admin")
-                            .map_or(Ok(false), |v| v.as_bool().ok_or_else(bad))?,
+                        is_admin: input.is_admin.unwrap_or(false),
                         must_change_password: true,
                         created_at: time.clone(),
                     },
@@ -647,37 +630,35 @@ impl Application {
                 t.auth_insert_user(&user)?;
                 json!(user.user)
             }
-            "update_user" => {
-                let target = string(&input, "user_id")?;
+            Authorized::UpdateUser(input) => {
+                let target = input.user_id;
                 scoped_user(&actor.user, target)?;
                 let mut user = t.auth_user(target)?.ok_or_else(missing)?;
                 if user.user.status == "deleted" {
                     return Err(Error::new(409, "deleted identity cannot be restored"));
                 }
-                if let Some(name) = input.get("username") {
-                    user.user.username = username(name.as_str().ok_or_else(bad)?)?;
+                if let Some(name) = input.username {
+                    user.user.username = username(name)?;
                 }
-                if let Some(name) = optional_text(&input, "display_name", 256)? {
-                    user.user.display_name = name;
+                if let Some(name) = input.display_name {
+                    user.user.display_name = display_name(name)?;
                 }
                 let was_admin = user.user.is_admin && user.user.status == "active";
                 let mut invalidate = false;
-                if let Some(status) = input.get("status") {
+                if let Some(status) = input.status {
                     if !actor.user.is_admin {
                         return Err(forbidden());
                     }
-                    let status = status.as_str().ok_or_else(bad)?;
                     if !["active", "disabled", "deleted"].contains(&status) {
                         return Err(bad());
                     }
                     invalidate |= user.user.status != status;
                     user.user.status = status.into();
                 }
-                if let Some(admin) = input.get("is_admin") {
+                if let Some(admin) = input.is_admin {
                     if !actor.user.is_admin {
                         return Err(forbidden());
                     }
-                    let admin = admin.as_bool().ok_or_else(bad)?;
                     invalidate |= user.user.is_admin != admin;
                     user.user.is_admin = admin;
                 }
@@ -698,14 +679,14 @@ impl Application {
                 resource = target.into();
                 json!(user.user)
             }
-            "change_password" | "reset_password" => {
-                let target = if operation == "reset_password" {
+            Authorized::ChangePassword(_) | Authorized::ResetPassword(_) => {
+                let (target, reset) = if let Authorized::ResetPassword(input) = command {
                     if !actor.user.is_admin {
                         return Err(forbidden());
                     }
-                    string(&input, "user_id")?
+                    (input.user_id, true)
                 } else {
-                    &actor.user.id
+                    (actor.user.id.as_str(), false)
                 };
                 let mut user = t
                     .auth_user(target)?
@@ -713,90 +694,142 @@ impl Application {
                     .ok_or_else(missing)?;
                 user.password_hash = password_hash.ok_or_else(bad)?;
                 user.credential_version += 1;
-                user.user.must_change_password = operation == "reset_password";
+                user.user.must_change_password = reset;
                 t.auth_update_user(&user)?;
                 t.auth_invalidate_user(target, &time, true)?;
                 resource = target.into();
-                if operation == "change_password" {
-                    new_session(t.as_mut(), &user, None)?
-                } else {
+                if reset {
                     json!({"ok":true})
-                }
-            }
-            "list_api_keys" | "create_api_key" => {
-                let target = input
-                    .get("user_id")
-                    .map_or(Ok(actor.user.id.as_str()), |v| v.as_str().ok_or_else(bad))?;
-                scoped_user(&actor.user, target)?;
-                if operation == "list_api_keys" {
-                    let (after, limit) = page(&input)?;
-                    json!(t.auth_keys(target, after, limit)?)
                 } else {
-                    let user = active(t.as_mut(), target)?;
-                    if user.user.must_change_password {
-                        return Err(Error::new(403, "password change required"));
-                    }
-                    let name = string(&input, "name")?;
+                    new_session(t.as_mut(), &user, None)?
+                }
+            }
+            Authorized::ListApiKeys(input) => {
+                let target = input.user_id.unwrap_or(&actor.user.id);
+                scoped_user(&actor.user, target)?;
+                let (after, limit) = page(input.after, input.limit)?;
+                json!(t.auth_keys(target, after, limit)?)
+            }
+            Authorized::CreateApiKey(input) => {
+                let target = input.user_id.unwrap_or(&actor.user.id);
+                scoped_user(&actor.user, target)?;
+                let user = active(t.as_mut(), target)?;
+                if user.user.must_change_password {
+                    return Err(Error::new(403, "password change required"));
+                }
+                text(input.name, 256)?;
+                let api_key = secret("glk_")?;
+                let key = ApiKey {
+                    id: Uuid::new_v4().to_string(),
+                    name: input.name.into(),
+                    key_prefix: api_key[..12].into(),
+                    user_id: target.into(),
+                    created_at: time.clone(),
+                    expires_at: expiry(input.expires_at)?,
+                    revoked_at: None,
+                    last_used_at: None,
+                };
+                t.auth_insert_key(&key, &digest(&api_key))?;
+                resource = key.id.clone();
+                json!({"api_key":api_key,"credential":key})
+            }
+            Authorized::UpdateApiKey(input) => {
+                let mut key = scoped_key(t.as_mut(), &actor.user, input.key_id)?;
+                resource = input.key_id.into();
+                if let Some(name) = input.name {
                     text(name, 256)?;
-                    let api_key = secret("glk_")?;
-                    let key = ApiKey {
-                        id: Uuid::new_v4().to_string(),
-                        name: name.into(),
-                        key_prefix: api_key[..12].into(),
-                        user_id: target.into(),
-                        created_at: time.clone(),
-                        expires_at: expiry(&input)?,
-                        revoked_at: None,
-                        last_used_at: None,
-                    };
-                    t.auth_insert_key(&key, &digest(&api_key))?;
-                    resource = key.id.clone();
-                    json!({"api_key":api_key,"credential":key})
+                    key.name = name.into();
                 }
-            }
-            "update_api_key" | "revoke_api_key" | "delete_api_key" => {
-                let id = string(&input, "key_id")?;
-                let mut key = t.auth_key(id)?.ok_or_else(missing)?;
-                scoped_user(&actor.user, &key.user_id)?;
-                resource = id.into();
-                match operation {
-                    "delete_api_key" => {
-                        t.auth_delete_key(id)?;
-                        json!({"ok":true})
-                    }
-                    "revoke_api_key" => {
-                        if key.revoked_at.is_none() {
-                            key.revoked_at = Some(time.clone());
-                            t.auth_update_key(&key)?;
-                        }
-                        json!({"ok":true})
-                    }
-                    _ => {
-                        if let Some(name) = optional_text(&input, "name", 256)? {
-                            text(&name, 256)?;
-                            key.name = name;
-                        }
-                        if input.get("expires_at").is_some() {
-                            key.expires_at = expiry(&input)?;
-                        }
-                        t.auth_update_key(&key)?;
-                        json!(key)
-                    }
+                if let Some(expires_at) = input.expires_at {
+                    key.expires_at = expiry(expires_at)?;
                 }
+                t.auth_update_key(&key)?;
+                json!(key)
             }
-            _ => return Err(Error::new(400, "unknown authentication operation")),
+            Authorized::RevokeApiKey(input) => {
+                let mut key = scoped_key(t.as_mut(), &actor.user, input.key_id)?;
+                resource = input.key_id.into();
+                if key.revoked_at.is_none() {
+                    key.revoked_at = Some(time.clone());
+                    t.auth_update_key(&key)?;
+                }
+                json!({"ok":true})
+            }
+            Authorized::DeleteApiKey(input) => {
+                scoped_key(t.as_mut(), &actor.user, input.key_id)?;
+                resource = input.key_id.into();
+                t.auth_delete_key(input.key_id)?;
+                json!({"ok":true})
+            }
         };
         if !read_only {
             t.auth_audit(&actor.user.id, operation, &resource, &time)?;
         }
-        crate::codec::encode_limited(
+        self.finish_auth_response(t, result, &deadline)
+    }
+
+    fn login_password(
+        &self,
+        deadline: &Deadline,
+        name: &str,
+        supplied: &str,
+    ) -> Result<(Value, Vec<u8>)> {
+        let mut t = self.storage.begin(true, deadline.remaining()?)?;
+        let record = match username(name) {
+            Ok(name) => t.auth_username(&name)?,
+            Err(_) => None,
+        };
+        deadline.remaining()?;
+        t.commit()?;
+        let hash = record
+            .as_ref()
+            .filter(|u| u.user.status == "active")
+            .map(|u| u.password_hash.as_str())
+            .unwrap_or(dummy_hash()?);
+        let correct = verify(supplied, hash);
+        deadline.remaining()?;
+        let record = record
+            .filter(|u| u.user.status == "active" && correct)
+            .ok_or_else(unauthenticated)?;
+        let mut t = self.storage.begin(false, deadline.remaining()?)?;
+        t.lock_credentials()?;
+        let current = active(t.as_mut(), &record.user.id)?;
+        if current.password_hash != record.password_hash
+            || current.credential_version != record.credential_version
+        {
+            return Err(unauthenticated());
+        }
+        let result = new_session(t.as_mut(), &current, None)?;
+        t.auth_audit(&current.user.id, "login_password", &current.user.id, &now())?;
+        self.finish_auth_response(t, result, deadline)
+    }
+
+    fn login_api_key(&self, deadline: &Deadline, key: &str) -> Result<(Value, Vec<u8>)> {
+        if !valid_secret(key, "glk_") {
+            return Err(unauthenticated());
+        }
+        let mut t = self.storage.begin(false, deadline.remaining()?)?;
+        t.lock_credentials()?;
+        let (user, _, key) = resolve(t.as_mut(), &Proof::ApiKey(digest(key)))?;
+        let result = new_session(t.as_mut(), &user, key.map(|k| k.id))?;
+        t.auth_audit(&user.user.id, "login_api_key", &user.user.id, &now())?;
+        self.finish_auth_response(t, result, deadline)
+    }
+
+    fn finish_auth_response(
+        &self,
+        t: Box<dyn crate::repository::RepositoryTransaction>,
+        result: Value,
+        deadline: &Deadline,
+    ) -> Result<(Value, Vec<u8>)> {
+        let encoded = crate::codec::encode_limited(
             &result,
             self.response_limit,
             self.response_reservation.clone(),
         )?;
         deadline.remaining()?;
         t.commit()?;
-        Ok(result)
+        Ok((result, encoded))
     }
 }
 
@@ -841,9 +874,8 @@ mod tests {
             );
         }
         assert!(expiry_at("2026-01-01T00:00:00.124Z", current).is_ok());
-        assert_eq!(expiry(&json!({}))?, None);
-        assert_eq!(expiry(&json!({"expires_at": null}))?, None);
-        assert!(expiry(&json!({"expires_at": 42})).is_err());
+        assert_eq!(expiry(None)?, None);
+        assert!(expiry(Some("not a date")).is_err());
         Ok(())
     }
 

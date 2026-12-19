@@ -6,9 +6,11 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tarfile
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 import zipfile
 
@@ -78,16 +80,46 @@ def npm(path, version):
         subprocess.run(['npm', 'publish', str(path), '--provenance', '--access', 'public', '--tag', 'next' if '-' in version else 'latest'], check=True)
 
 
+def pypi_files(body):
+    metadata = json.loads(body)
+    if not isinstance(metadata, dict) or not isinstance(metadata.get('urls'), list):
+        raise ValueError('expected a list of PyPI files')
+    published = {}
+    for entry in metadata['urls']:
+        if not isinstance(entry, dict):
+            raise ValueError('expected a PyPI file entry')
+        filename = entry.get('filename')
+        if not isinstance(filename, str) or not re.fullmatch(
+            r'[A-Za-z0-9][A-Za-z0-9_.+!-]*\.[A-Za-z0-9]+', filename
+        ):
+            raise ValueError('expected a PyPI filename')
+        if filename in published:
+            raise ValueError('duplicate PyPI filename')
+        url = entry.get('url')
+        if not isinstance(url, str) or re.search(r'[\s\x00-\x1f\x7f]', url):
+            raise ValueError('expected an HTTPS PyPI artifact URL')
+        target = urlsplit(url)
+        if target.scheme != 'https' or not target.hostname or target.port == 0:
+            raise ValueError('expected an HTTPS PyPI artifact URL')
+        digests = entry.get('digests')
+        sha256 = digests.get('sha256') if isinstance(digests, dict) else None
+        if not isinstance(sha256, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', sha256):
+            raise ValueError('expected a PyPI artifact SHA-256 digest')
+        published[filename] = (url, sha256.lower())
+    return published
+
+
 def pypi(directory, version):
     files = sorted(directory.iterdir())
     if not files or any(p.suffix != '.whl' and not p.name.endswith('.tar.gz') for p in files):
         raise ValueError('expected Python wheel and source archive')
     body = fetch('https://pypi.org/pypi/geoledger-client/' + version + '/json', optional=True)
-    published = {entry['filename']: entry for entry in json.loads(body)['urls']} if body else {}
+    published = pypi_files(body) if body is not None else {}
     for path in files:
         if entry := published.get(path.name):
-            data = fetch(entry['url'])
-            if hashlib.sha256(data).hexdigest() != entry['digests']['sha256']:
+            url, sha256 = entry
+            data = fetch(url)
+            if hashlib.sha256(data).hexdigest() != sha256:
                 raise ValueError('PyPI artifact digest mismatch')
             same_archive(path, data)
             path.unlink()

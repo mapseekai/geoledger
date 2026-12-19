@@ -111,9 +111,21 @@ pub(super) fn coordinates(v: &Value) -> Result<()> {
     }
     Ok(())
 }
+pub(super) struct FeatureId<'a>(&'a str);
+
+impl<'a> FeatureId<'a> {
+    pub(super) fn try_new(value: &'a str) -> Result<Self> {
+        text(value, 256)?;
+        Ok(Self(value))
+    }
+}
+
 pub(super) fn normalize(f: Feature, key: &str) -> Result<Stored> {
-    text(key, 256)?;
-    if f.kind != "Feature" || f.id != key || f.properties.len() > 256 {
+    normalize_with_id(f, FeatureId::try_new(key)?)
+}
+
+pub(super) fn normalize_with_id(f: Feature, key: FeatureId<'_>) -> Result<Stored> {
+    if f.kind != "Feature" || f.id != key.0 || f.properties.len() > 256 {
         return Err(bad());
     }
     for (k, value) in &f.properties {

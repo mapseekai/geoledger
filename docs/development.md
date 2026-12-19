@@ -50,7 +50,7 @@ npm ci --prefix sdk/ts
 ./scripts/generate-sdk.sh
 ```
 
-生成工具需在 PATH 上。Python 脚本可用 `PYTHON` 指定含 grpcio-tools 的解释器。Go 模块要求 Go 1.27.4+；TypeScript 构建/运行推荐 Node.js 22；Python 客户端要求 3.10+。
+生成工具需在 PATH 上。Python 脚本可用 `PYTHON` 指定含 grpcio-tools 的解释器。Go 模块要求 Go 1.27.5+；TypeScript 构建/运行推荐 Node.js 22；Python 客户端要求 3.10+。
 
 TS SDK 的构建启用 `noUncheckedIndexedAccess`、`exactOptionalPropertyTypes` 和 `noImplicitOverride`，手写业务源码另以 `npm --prefix sdk/ts run lint` 执行 Oxlint 类型感知 Promise 检查。控制台保留原有 Oxlint 规则，增加同类检查；严格选项的迁移范围见 [Web 检查说明](../web/README.md)。
 
@@ -66,7 +66,7 @@ TS SDK 的构建启用 `noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`
 ./target/debug/geoledger-server --data-dir ./target/sdk-test
 ```
 
-另一个终端准备 Python 环境、TS 依赖并运行联调（Go 1.27.4+ 已在 PATH）：
+另一个终端准备 Python 环境、TS 依赖并运行联调（Go 1.27.5+ 已在 PATH）：
 
 ```sh
 python3 -m venv .venv
@@ -231,7 +231,9 @@ Console 真实 BFF 回归使用 `scripts/test-console-auth-http.py --url <Consol
 
 ### 容器构建工具链维护
 
-基础镜像由 Dependabot 更新；容器 npm 内置依赖与原生 TypeScript 的源码、Go SDK 和模块文件通过 `.security` 下的构建锁显式管理。更新包版本时同步核对构建锁，发布策略检查会拒绝版本或摘要漂移。当前设计、回归命令与平台验收范围见 [发布验收](release.md)。
+基础镜像由 Dependabot 更新。容器控制台构建单独使用固定版本的 pnpm：两个 musl 架构的二进制、JavaScript 支持包及对应的 Rust 依赖清单都固定摘要，构建镜像仍扫描 HIGH/CRITICAL。日常开发和 SDK 发布继续使用 npm。改动 `sdk/ts` 或 `web` 的依赖时，除了更新 `package-lock.json`，还应使用构建锁中的 pnpm 版本分别进入这两个目录运行 `pnpm import`，审阅 `pnpm-lock.yaml` 的版本变化。镜像构建使用冻结的 pnpm 锁且禁用安装脚本。
+
+原生 TypeScript 的源码、Go SDK 和模块文件仍由 `.security` 固定，编译器在任何前端编译之前替换。验证环境若已下载同一份编译器源码和 Go SDK，可用 BuildKit 的 `--build-context compiler-archives=<目录>` 输入提供它们（文件名为 `src.tgz` 及 `amd64.tgz` 或 `arm64.tgz`），仍执行原有大小和 SHA-256 校验。当前设计、回归命令与平台验收范围见 [发布验收](release.md)。
 
 ## 测试布局检查
 

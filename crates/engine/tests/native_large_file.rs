@@ -3,13 +3,18 @@ use geoledger_engine::{Application, Storage};
 use serde_json::{Value, json};
 use std::time::Instant;
 
-// JSON has a single number type: the existing codec may emit 112 for 112.0.
-// Remove only a zero fractional suffix, never round through f64 (properties
-// can contain exact integers beyond binary64's range).
+// Match the codec's zero normalization and remove trailing fractional zeros.
+// Work on the number's text to preserve exact integers beyond binary64's range.
 fn canonical_numbers(value: &Value) -> Value {
     match value {
         Value::Number(n) => {
             let text = n.to_string();
+            let mantissa = text
+                .split_once(['e', 'E'])
+                .map_or(text.as_str(), |(m, _)| m);
+            if mantissa.bytes().all(|b| matches!(b, b'-' | b'0' | b'.')) {
+                return json!(0);
+            }
             if text.contains('.') && !text.contains(['e', 'E']) {
                 let trimmed = text.trim_end_matches('0').trim_end_matches('.');
                 if let Ok(number) = serde_json::from_str(trimmed) {
@@ -26,6 +31,14 @@ fn canonical_numbers(value: &Value) -> Value {
         ),
         _ => value.clone(),
     }
+}
+
+#[test]
+fn canonical_numbers_normalizes_zero_and_preserves_precision() -> serde_json::Result<()> {
+    let input = serde_json::from_str("[-0.0,-0,-0.00e-200,0e40,-1e-40,18446744073709551615]")?;
+    let expected: Value = serde_json::from_str("[0,0,0,0,-1e-40,18446744073709551615]")?;
+    assert_eq!(canonical_numbers(&input), expected);
+    Ok(())
 }
 
 #[test]
@@ -114,13 +127,36 @@ fn original_geometries_survive_native_storage() -> Result<(), Box<dyn std::error
     assert_eq!(count, features.len());
     eprintln!("native bbox/full read {count}: {:?}", started.elapsed());
     let c = rusqlite::Connection::open(path)?;
+    let project = p.as_str().ok_or("project")?;
+    let dataset = d.as_str().ok_or("dataset")?;
+    let table: String = c.query_row(
+        "SELECT storage_table FROM gl_datasets WHERE project=?1 AND id=?2",
+        [project, dataset],
+        |row| row.get(0),
+    )?;
+    assert!(
+        table.strip_prefix("gl_data_").is_some_and(|suffix| {
+            suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }),
+        "invalid dataset storage table {table}"
+    );
     assert_eq!(
         c.query_row(
-            "SELECT count(*) FROM gl_history WHERE typeof(geom)='blob'",
+            &format!("SELECT count(*) FROM {table} WHERE typeof(geom)='blob'"),
             [],
             |row| row.get::<_, i64>(0)
         )?,
-        features.len() as i64
+        features.len() as i64,
+        "native geometry BLOBs in the dataset table"
+    );
+    assert_eq!(
+        c.query_row(
+            "SELECT count(*) FROM gl_history WHERE project=?1 AND dataset=?2",
+            [project, dataset],
+            |row| row.get::<_, i64>(0)
+        )?,
+        0,
+        "the first publication has no superseded rows"
     );
     Ok(())
 }

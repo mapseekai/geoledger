@@ -6,6 +6,7 @@ geoledger-data
 **/*.db
 **/*.sqlite3*
 **/*tokens*.json
+/api-key
 **/.next
 **/*.tsbuildinfo
 **/.env*

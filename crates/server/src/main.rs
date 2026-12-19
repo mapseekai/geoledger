@@ -254,18 +254,7 @@ fn configured_rate(kind: &str, rate: SustainedRate, burst: f64) -> Result<Option
     })
 }
 
-async fn run(args: Args) -> Result<(), BoxError> {
-    match args.command {
-        Some(Command::Probe { ref url }) => return probe(&args, url.clone()).await,
-        Some(
-            Command::Export { .. }
-            | Command::Import { .. }
-            | Command::Verify { .. }
-            | Command::Backup { .. }
-            | Command::Restore { .. },
-        )
-        | None => {}
-    }
+fn prepare_storage(args: &Args) -> Result<Storage, BoxError> {
     if matches!(args.storage, Backend::Sqlite) && args.database_url.is_some() {
         return Err(
             "GL_DATABASE_URL requires --storage postgis; refusing to silently use SQLite".into(),
@@ -277,22 +266,6 @@ async fn run(args: Args) -> Result<(), BoxError> {
     if args.tls_client_ca.is_some() && args.tls_cert.is_none() {
         return Err("GL_TLS_CLIENT_CA requires GL_TLS_CERT and GL_TLS_KEY".into());
     }
-    let (per_subject, per_ip) = if args.command.is_none() {
-        (
-            configured_rate(
-                "subject",
-                args.rate_limit_subject_rps,
-                args.rate_limit_subject_burst,
-            )?,
-            configured_rate(
-                "client IP",
-                args.rate_limit_ip_rps,
-                args.rate_limit_ip_burst,
-            )?,
-        )
-    } else {
-        (None, None)
-    };
     std::fs::create_dir_all(&args.data_dir)?;
     #[cfg(unix)]
     {
@@ -317,34 +290,79 @@ async fn run(args: Args) -> Result<(), BoxError> {
             Storage::Postgis(dsn)
         }
     };
-    let data_app = || {
-        application(&args, storage.clone())
-            .with_timeout(Duration::from_secs(args.data_timeout_secs.max(1)))
+    Ok(storage)
+}
+
+fn server_limits(args: &Args) -> Result<(Limits, Duration), BoxError> {
+    if args.max_concurrency > tokio::sync::Semaphore::MAX_PERMITS {
+        return Err("GL_MAX_CONCURRENCY exceeds the semaphore capacity".into());
+    }
+    let request_timeout = Duration::from_secs(args.request_timeout_secs.max(1));
+    let grpc_timeout = request_timeout
+        .checked_add(Duration::from_secs(5))
+        .filter(|timeout| std::time::Instant::now().checked_add(*timeout).is_some())
+        .ok_or("GL_REQUEST_TIMEOUT_SECS exceeds the platform deadline including gRPC grace")?;
+    let limits = Limits {
+        max_concurrency: args.max_concurrency.max(1),
+        request_timeout,
+        per_subject: configured_rate(
+            "subject",
+            args.rate_limit_subject_rps,
+            args.rate_limit_subject_burst,
+        )?,
+        per_ip: configured_rate(
+            "client IP",
+            args.rate_limit_ip_rps,
+            args.rate_limit_ip_burst,
+        )?,
+        trust_forwarded_for: args.trust_forwarded_for,
+        max_request_bytes: args.max_request_bytes,
+        max_response_bytes: args.max_response_bytes,
+        request_memory_bytes: args.request_memory_bytes,
+        response_memory_bytes: args.response_memory_bytes,
+    };
+    Ok((limits, grpc_timeout))
+}
+
+async fn run(args: Args) -> Result<(), BoxError> {
+    let data_app = || -> Result<Application, BoxError> {
+        Ok(application(&args, prepare_storage(&args)?)
+            .with_timeout(Duration::from_secs(args.data_timeout_secs.max(1))))
     };
     match &args.command {
+        Some(Command::Probe { url }) => return probe(&args, url.clone()).await,
         Some(Command::Export { output }) => {
-            return data::export(data_app(), output.clone()).await;
+            return data::export(data_app()?, output.clone()).await;
         }
-        Some(Command::Import { input }) => return data::import(data_app(), input.clone()).await,
+        Some(Command::Import { input }) => return data::import(data_app()?, input.clone()).await,
         Some(Command::Verify { input, file_only }) => {
-            return data::verify(data_app(), input.clone(), *file_only).await;
+            return data::verify(data_app()?, input.clone(), *file_only).await;
         }
         Some(Command::Backup { output }) => {
-            return data::backup(data_app(), output.clone()).await;
+            return data::backup(data_app()?, output.clone()).await;
         }
         Some(Command::Restore { input }) => {
-            let Storage::Sqlite(target) = &storage else {
+            let Storage::Sqlite(target) = prepare_storage(&args)? else {
                 return Err("restore installs SQLite backups; restore PostgreSQL with pg_restore or `import`".into());
             };
             return data::restore(
                 input.clone(),
-                target.clone(),
+                target,
                 Duration::from_secs(args.data_timeout_secs.max(1)),
             )
             .await;
         }
-        _ => {}
+        None => {}
     }
+    let (limits, grpc_timeout) = server_limits(&args)?;
+    let password = std::env::var_os("GL_ADMIN_PASSWORD")
+        .map(|value| {
+            value
+                .into_string()
+                .map_err(|_| "GL_ADMIN_PASSWORD must be valid Unicode")
+        })
+        .transpose()?;
+    let storage = prepare_storage(&args)?;
     let tls = match (&args.tls_cert, &args.tls_key) {
         (Some(cert), Some(key)) => Some(Tls::load(TlsFiles {
             cert: cert.clone(),
@@ -359,23 +377,11 @@ async fn run(args: Args) -> Result<(), BoxError> {
     let initial = app.clone();
     let username = args.admin_username.clone();
     let data_dir = args.data_dir.clone();
-    let password = std::env::var("GL_ADMIN_PASSWORD").ok();
     tokio::task::spawn_blocking(move || {
         initialize_admin(&initial, &data_dir, &username, password.as_deref())
     })
     .await??;
     let backend = app.backend();
-    let limits = Limits {
-        max_concurrency: args.max_concurrency.max(1),
-        request_timeout: Duration::from_secs(args.request_timeout_secs.max(1)),
-        per_subject,
-        per_ip,
-        trust_forwarded_for: args.trust_forwarded_for,
-        max_request_bytes: args.max_request_bytes,
-        max_response_bytes: args.max_response_bytes,
-        request_memory_bytes: args.request_memory_bytes,
-        response_memory_bytes: args.response_memory_bytes,
-    };
     let service = Service::new_with_limits(app, limits);
     // Bind both before reporting readiness. A failed listener leaves no half-started service.
     let http = tokio::net::TcpListener::bind(args.http).await?;
@@ -443,7 +449,7 @@ async fn run(args: Args) -> Result<(), BoxError> {
         let limits = service.limits().clone();
         let concurrency = u32::try_from(limits.max_concurrency).unwrap_or(u32::MAX);
         let builder = tonic::transport::Server::builder()
-            .timeout(limits.request_timeout + Duration::from_secs(5))
+            .timeout(grpc_timeout)
             .concurrency_limit_per_connection(limits.max_concurrency)
             .max_concurrent_streams(Some(concurrency))
             .load_shed(true);

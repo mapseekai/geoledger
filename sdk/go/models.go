@@ -97,6 +97,10 @@ type SchemaChange struct {
 	After   []SchemaField `json:"after"`
 }
 
+// Change describes one feature identified by Dataset and FeatureID. Workspace
+// diffs use Base and Draft. Commit details use Before and After. Each snapshot
+// is a complete GeoJSON Feature or nil when absent. Use the page's NextAfter
+// to continue paging. Cursor identifies this row.
 type Change struct {
 	Cursor    string          `json:"cursor"`
 	Dataset   string          `json:"dataset"`
@@ -167,6 +171,8 @@ type AuditEvent struct {
 	CreatedAt string          `json:"created_at"`
 }
 
+// AuditPage contains events from one read snapshot. A nil NextAfter marks the
+// end of this snapshot. To poll for later events, use the last observed event ID.
 type AuditPage struct {
 	Events    []AuditEvent `json:"events"`
 	NextAfter *int64       `json:"next_after"`

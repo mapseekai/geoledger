@@ -138,3 +138,31 @@ test("legacy token management actions are rejected", () => {
   for (const action of ["tokens", "issueToken", "reissueToken", "revokeToken"])
     assert.equal(requestSchema.safeParse({ action }).success, false);
 });
+
+test("dataset defaults and feature query optionals keep their action contracts", () => {
+  const dataset = {
+    action: "createDataset",
+    project: "p",
+    name: "roads",
+    geometryType: "line",
+  };
+  assert.deepEqual(requestSchema.parse(dataset), {
+    ...dataset,
+    coordinateDimension: 2,
+    crs: "EPSG:4326",
+  });
+  assert.equal(
+    requestSchema.safeParse({ ...dataset, coordinateDimension: null }).success,
+    false,
+  );
+  const features = { action: "features", project: "p", dataset: "d" };
+  assert.deepEqual(requestSchema.parse(features), features);
+  assert.equal(
+    requestSchema.safeParse({ ...features, workspaceVersion: null }).success,
+    false,
+  );
+  assert.equal(
+    requestSchema.safeParse({ ...features, geometryType: "line" }).success,
+    false,
+  );
+});
