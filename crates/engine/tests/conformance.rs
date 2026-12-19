@@ -1472,13 +1472,36 @@ fn membership_removal_archive_and_delete() -> TestResult {
         status(f.call(&f.alice, "remove_member", json!({"subject":f.alice}))),
         409
     );
+    f.call(
+        &f.alice,
+        "set_member",
+        json!({"subject":f.viewer,"role":"viewer"}),
+    )?;
+    let barrier = std::sync::Barrier::new(2);
+    let mut attempts = std::thread::scope(|scope| {
+        let leave = scope.spawn(|| {
+            barrier.wait();
+            status(f.call(&f.viewer, "remove_member", json!({"subject":f.viewer})))
+        });
+        let remove = scope.spawn(|| {
+            barrier.wait();
+            status(f.call(&f.alice, "remove_member", json!({"subject":f.viewer})))
+        });
+        [leave.join().unwrap(), remove.join().unwrap()]
+    });
+    attempts.sort_unstable();
+    assert_eq!(attempts, [200, 404]);
+    assert_eq!(status(f.call(&f.viewer, "get_project", json!({}))), 404);
+    assert_eq!(f.call(&f.alice, "get_project", json!({}))?["role"], "owner");
     let audit = f.call(&f.alice, "audit", json!({"limit":1000}))?;
-    assert!(
+    assert_eq!(
         audit["events"]
             .as_array()
             .ok_or("events")?
             .iter()
-            .any(|e| e["action"] == "remove_member")
+            .filter(|e| e["action"] == "remove_member" && e["detail"]["subject"] == f.viewer)
+            .count(),
+        3
     );
     // Archived projects are read-only for data but stay readable.
     let w = f.seed();
@@ -2156,6 +2179,46 @@ fn derived_draft_count_tracks_upserts_deletions_and_failed_batches() -> TestResu
         f.save(&f.alice, &w, 3, json!({"a":3}), Value::Null)?["changes"],
         1
     );
+    Ok(())
+}
+
+#[test]
+fn draft_id_validation_and_duplicate_detection_preserve_error_order() -> TestResult {
+    let f = Fixture::new()?;
+    let w = f.ws(&f.alice);
+    for feature_id in [String::new(), "bad\nkey".into(), "x".repeat(257)] {
+        for edit in [
+            f.edit(&feature_id, json!({}), Value::Null),
+            json!({"dataset":f.d,"feature_id":feature_id,"feature":null}),
+        ] {
+            assert_eq!(
+                f.call(
+                    &f.alice,
+                    "save",
+                    json!({"workspace":w,"expected_workspace_version":0,"edits":[edit]}),
+                )
+                .unwrap_err()
+                .status,
+                400
+            );
+        }
+    }
+    let first = f.edit("duplicate", json!({}), Value::Null);
+    let second = f.edit("duplicate", json!({"invalid":"\u{0}"}), Value::Null);
+    let duplicate = f
+        .call(
+            &f.alice,
+            "save",
+            json!({"workspace":w,"expected_workspace_version":0,"edits":[first,second]}),
+        )
+        .unwrap_err();
+    assert_eq!(duplicate.body["error"]["message"], "invalid request");
+    assert_eq!(
+        f.call(&f.alice, "get_workspace", json!({"workspace":w}))?["version"],
+        0
+    );
+    let result = f.call(&f.alice, "features", json!({"workspace":w,"dataset":f.d}))?;
+    assert_eq!(result["features"], json!([]));
     Ok(())
 }
 
