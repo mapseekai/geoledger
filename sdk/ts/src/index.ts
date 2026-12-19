@@ -160,6 +160,9 @@ const page = (p: model.Page = {}) => ({
   limit: p.limit === undefined ? undefined : String(p.limit),
 });
 
+// grpc-js skips the local timer above this limit.
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
 /**
  * Owns one Node.js gRPC channel; use API Keys, never browser Sessions.
  * RPCs reject with GeoLedgerError. The constructor deadline applies to each RPC;
@@ -171,6 +174,8 @@ export class Client {
   #rpc: wire.GeoLedgerClient;
   #closed = false;
   /**
+   * `timeoutMs` must be finite, greater than zero and at most 2,147,483,647.
+   *
    * Plaintext `http://` is accepted only for loopback hosts unless `options.allowInsecure`
    * (or `GL_ALLOW_INSECURE_TRANSPORT=true`) is set: the API Key would otherwise cross
    * the network unencrypted.
@@ -203,6 +208,8 @@ export class Client {
       timeoutMs <= 0
     )
       throw invalid("API Key and finite positive timeout required");
+    if (timeoutMs > MAX_TIMEOUT_MS)
+      throw invalid(`timeoutMs must be at most ${MAX_TIMEOUT_MS} milliseconds`);
     if (
       url.protocol === "http:" &&
       !isLoopbackHost(url.hostname) &&

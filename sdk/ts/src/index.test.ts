@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { Client, Workspace, GeoLedgerError, parseJson } = require("../dist");
+const { Client, Workspace, GeoLedgerError, parseJson, stringifyJson } = require("../dist");
 
 test("registerTable preserves the CreateDataset wire contract and permission errors", async () => {
   const wire = require("../dist/_internal/geoledger/v1/geoledger");
@@ -98,6 +98,24 @@ test("public client keeps generated transport private", () => {
   }
 });
 
+test("client timeouts must fit the gRPC timer", () => {
+  const connect = (timeoutMs) => new Client(
+    "http://127.0.0.1:7882",
+    `glk_${"a".repeat(64)}`,
+    timeoutMs,
+  );
+  for (const timeoutMs of [undefined, 0.5, 2_147_483_647]) {
+    connect(timeoutMs).close();
+  }
+  for (const timeoutMs of [0, -1, NaN, Infinity, 2_147_483_648]) {
+    assert.throws(
+      () => connect(timeoutMs).close(),
+      (error) => error instanceof GeoLedgerError && error.code === "invalid_argument" && !error.uncertain,
+      `timeout ${timeoutMs}`,
+    );
+  }
+});
+
 test("JSON properties remain opaque and integer tokens remain exact", () => {
   const parsed = parseJson(
     '{"nested":{"geojson":"ordinary text"},"detail_json":"plain","exact":9007199254740993,"max":18446744073709551615}',
@@ -118,6 +136,25 @@ test("JSON preserves own __proto__ properties without rounding numbers", () => {
   const escaped = parseJson('{"__pr\\u006fto__":18446744073709551615}');
   assert.equal(Object.hasOwn(escaped, "__proto__"), true);
   assert.equal(escaped.__proto__, 18446744073709551615n);
+});
+
+test("nested JSON preserves escaped keys independently", () => {
+  const [nested] = parseJson(
+    String.raw`[{"__pr\u006fto__":{"exact":18446744073709551615},"\u0000geoledger_\u0070roto_key":2,"道路":3}]`,
+  );
+  assert.equal(Object.hasOwn(nested, "__proto__"), true);
+  assert.equal(Object.getPrototypeOf(nested), Object.prototype);
+  assert.equal(nested.__proto__.exact, 18446744073709551615n);
+  assert.equal(nested["\0geoledger_proto_key"], 2);
+  assert.equal(nested["道路"], 3);
+  assert.deepEqual(parseJson(stringifyJson([nested])), [nested]);
+});
+
+test("equivalent escaped keys follow the duplicate-key policy", () => {
+  const repeated = parseJson(String.raw`{"__proto__":9007199254740993,"__pr\u006fto__":9007199254740993}`);
+  assert.equal(Object.hasOwn(repeated, "__proto__"), true);
+  assert.equal(repeated.__proto__, 9007199254740993n);
+  assert.throws(() => parseJson(String.raw`{"__proto__":1,"__pr\u006fto__":2}`), SyntaxError);
 });
 
 test("integral decimal and exponent spellings must not silently lose digits", () => {
