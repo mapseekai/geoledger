@@ -258,6 +258,28 @@ impl Service {
         timeout: Option<Duration>,
         permit: ExecutionPermit,
     ) -> Result<Value> {
+        self.execute_with(
+            call,
+            value,
+            timeout,
+            permit,
+            Application::execute_authenticated,
+        )
+        .await
+    }
+    async fn execute_with<T: Send + 'static>(
+        &self,
+        call: &Call,
+        value: Value,
+        timeout: Option<Duration>,
+        permit: ExecutionPermit,
+        execute: fn(
+            &Application,
+            &geoledger_engine::AuthenticatedIdentity,
+            &str,
+            Value,
+        ) -> Result<T>,
+    ) -> Result<T> {
         let max = self.limits.request_timeout;
         let mut app = self
             .app
@@ -305,8 +327,7 @@ impl Service {
                 if remaining.is_zero() {
                     return Err(Error::new(504, "operation deadline exceeded"));
                 }
-                app.with_timeout(remaining)
-                    .execute_authenticated(&identity, &op, value)
+                execute(&app.with_timeout(remaining), &identity, &op, value)
             }))
             .unwrap_or_else(|_| Err(Error::new(500, "operation failed")));
             worker.finish(&call, result)

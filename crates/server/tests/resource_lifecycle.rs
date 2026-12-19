@@ -140,13 +140,10 @@ async fn unconsumed_http_response_holds_and_releases_its_budget() -> TestResult 
         .await?;
     assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
     drop((first, rejected));
-    assert_eq!(
-        router
-            .oneshot(request("list_projects", json!({}))?)
-            .await?
-            .status(),
-        StatusCode::OK
-    );
+    let recovered = router.oneshot(request("list_projects", json!({}))?).await?;
+    assert_eq!(recovered.status(), StatusCode::OK);
+    assert_eq!(recovered.headers()["content-type"], "application/json");
+    assert_eq!(recovered.into_body().collect().await?.to_bytes(), "[]");
     Ok(())
 }
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -390,7 +387,14 @@ async fn auth_responses_hold_budget_until_dropped_and_enforce_limit() -> TestRes
     drop((first, second));
     let recovered = router.clone().oneshot(auth_request()?).await?;
     assert_eq!(recovered.status(), StatusCode::OK);
-    drop(recovered);
+    assert_eq!(recovered.headers()["content-type"], "application/json");
+    let app = Application::new(Storage::Sqlite(path.clone()));
+    let identity = app.authenticate_api_key(TOKEN)?;
+    let expected = app.auth_operation(Some(&identity), "list_users", json!({}))?;
+    assert_eq!(
+        recovered.into_body().collect().await?.to_bytes().as_ref(),
+        serde_json::to_vec(&expected)?
+    );
     let invalid = Request::builder()
         .method("POST")
         .uri("/auth/v1/list_users")

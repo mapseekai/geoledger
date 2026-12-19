@@ -230,7 +230,7 @@ pub(crate) fn encode_limited(
     reservation: Option<crate::ResponseReservation>,
 ) -> Result<Vec<u8>> {
     let mut out = Limited {
-        inner: Vec::with_capacity(bytes.min(8192)),
+        inner: Vec::with_capacity(bytes.min(128)),
         left: bytes,
         written: 0,
         reserved: 0,
