@@ -11,10 +11,8 @@ import {
 } from "@/lib/browser-api";
 import { featureText, pretty } from "@/lib/geojson";
 import {
-  importBatch,
   assertGeometryType,
   assertCoordinateDimension,
-  type ImportedFeature,
 } from "@/lib/geojson-import";
 import {
   buildLayer,
@@ -880,28 +878,21 @@ export function FeatureWorkspace({
             setEdit(undefined);
             reload();
           }}
-          save={async (features, nextVersion) => {
-            const result = await call<{ version: string; warnings?: string[] }>(
-              {
-                action: "save",
-                project: project.id,
-                workspace: workspaceId,
-                version: nextVersion ?? version,
-                edits: features.map(({ id, raw }) => ({
-                  dataset: dataset.id,
-                  featureId: id,
-                  feature: raw,
-                })),
-              },
-            );
-            if (result.warnings?.length) {
+          save={async (id, raw) => {
+            const { warnings } = await call<{ warnings?: string[] }>({
+              action: "save",
+              project: project.id,
+              workspace: workspaceId,
+              version,
+              edits: [{ dataset: dataset.id, featureId: id, feature: raw }],
+            });
+            if (warnings?.length) {
               setTopologyWarnings((previous) => ({
-                count: previous.count + result.warnings!.length,
-                samples: [...previous.samples, ...result.warnings!].slice(0, 5),
+                count: previous.count + warnings.length,
+                samples: [...previous.samples, ...warnings].slice(0, 5),
               }));
             }
-            setSelectedId(features[0].id);
-            return result.version;
+            setSelectedId(id);
           }}
         />
       )}
@@ -1505,34 +1496,12 @@ export function FeatureEditor({
   coordinateDimension: 2 | 3;
   feature: Feature | "new";
   close: () => void;
-  save: (features: ImportedFeature[], version?: string) => Promise<string>;
+  save: (id: string, raw: string) => Promise<void>;
 }) {
   const task = useAction();
   const [dirty, setDirty] = useState(false);
   const unsaved = useUnsavedChanges(dirty);
   const dismiss = () => unsaved.guard(close);
-  const [saved, setSaved] = useState(0);
-  const cursor = useRef<{
-    rows?: ImportedFeature[];
-    offset: number;
-    version?: string;
-  }>({ offset: 0 });
-  async function submit(rows: ImportedFeature[]) {
-    if (cursor.current.rows !== rows)
-      cursor.current = { rows, offset: 0, version: cursor.current.version };
-    const state = cursor.current;
-    while (state.offset < rows.length) {
-      const batch = importBatch(rows, state.offset);
-      state.version = await save(batch, state.version);
-      state.offset += batch.length;
-      setSaved(state.offset);
-    }
-    toast.success(
-      rows.length > 1 ? `已保存 ${rows.length} 个要素` : "已保存到工作区",
-    );
-    unsaved.markSaved();
-    close();
-  }
   return (
     <>
       <Modal
@@ -1549,17 +1518,16 @@ export function FeatureEditor({
             const id =
               feature === "new" ? String(form.get("id")).trim() : feature.id;
             // oxlint-disable-next-line typescript/no-floating-promises -- useAction.run catches failures and reports them in component state.
-            void task.run(() =>
-              (async () => {
-                const raw = featureText(String(form.get("geojson")), id);
-                assertGeometryType(JSON.parse(raw).geometry, geometryType);
-                assertCoordinateDimension(
-                  JSON.parse(raw).geometry,
-                  coordinateDimension,
-                );
-                await submit([{ id, raw }]);
-              })(),
-            );
+            void task.run(async () => {
+              const raw = featureText(String(form.get("geojson")), id);
+              const { geometry }: { geometry?: unknown } = JSON.parse(raw);
+              assertGeometryType(geometry, geometryType);
+              assertCoordinateDimension(geometry, coordinateDimension);
+              await save(id, raw);
+              toast.success("已保存到工作区");
+              unsaved.markSaved();
+              close();
+            });
           }}
         >
           <fieldset disabled={task.busy}>
@@ -1615,7 +1583,6 @@ export function FeatureEditor({
               }
             />
           </fieldset>
-          {saved > 0 && <p role="status">已保存 {saved} 个要素</p>}
           <ErrorBox message={task.error} />
           <div className="form-actions">
             <Button

@@ -1,13 +1,11 @@
 import { GeoLedgerError } from "@geoledger/client";
 import type { ConsoleClient } from "./console-client";
-import { requestSchema } from "./requests";
+import { featuresRequestSchema } from "./requests";
 import { featureItemsUrl } from "./feature-links";
 export async function featureCollection(
   client: Pick<ConsoleClient, "features">,
-  input: unknown,
+  r: ReturnType<typeof featureQuery>,
 ) {
-  const r = requestSchema.parse(input);
-  if (r.action !== "features") throw new Error("Expected features query");
   const page = await client.features(r.project, r.dataset, {
     ...r,
     revision: r.revision === undefined ? undefined : BigInt(r.revision),
@@ -62,12 +60,14 @@ export function featureQuery(
   for (const [key, value] of params) {
     if (key in input || params.getAll(key).length !== 1)
       throw new GeoLedgerError("invalid_argument", "重复或不支持的查询参数。");
-    input[key] =
-      key === "limit"
-        ? Number(value)
-        : key === "bbox"
-          ? value.split(",").map(Number)
-          : value;
+    if (key === "bbox") {
+      const coordinates = value.split(",");
+      if (coordinates.some((coordinate) => !coordinate.trim()))
+        throw new GeoLedgerError("invalid_argument", "bbox 的坐标不能为空。");
+      input[key] = coordinates.map(Number);
+    } else {
+      input[key] = key === "limit" ? Number(value) : value;
+    }
   }
-  return requestSchema.parse(input);
+  return featuresRequestSchema.parse(input);
 }

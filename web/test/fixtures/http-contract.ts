@@ -4,6 +4,7 @@ import { consoleClient } from "../../src/lib/console-client";
 import { execute } from "../../src/lib/operations";
 import { failure, HttpError, reply, body } from "../../src/lib/http";
 import { send, ApiError } from "../../src/lib/browser-api";
+import { featureQuery } from "../../src/lib/feature-collection";
 import {
   publication,
   readPublication,
@@ -158,6 +159,34 @@ test("malformed feature input stays a definite client error without upstream cal
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("malformed feature revision strings produce a definite HTTP 400 at both boundaries", async (context) => {
+  const revision = "not-a-revision";
+  const client = consoleClient("test-session");
+  const upstream = context.mock.method(globalThis, "fetch", async () => {
+    throw new Error("unexpected upstream call");
+  });
+  for (const query of [
+    () => featureQuery("p", "d", new URLSearchParams({ revision })),
+    () =>
+      execute(client, {
+        action: "features",
+        project: "p",
+        dataset: "d",
+        revision,
+      }),
+  ]) {
+    const response = await Promise.resolve()
+      .then(() => query())
+      .then(() => undefined, failure);
+    assert(response);
+    assert.equal(response.status, 400);
+    const result = await response.json();
+    assert.equal(result.error.code, "invalid_argument");
+    assert.equal(result.error.uncertain, false);
+  }
+  assert.equal(upstream.mock.callCount(), 0);
 });
 
 test("non-JSON browser errors retain status, redirect and publication semantics", async () => {

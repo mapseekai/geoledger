@@ -122,11 +122,10 @@ export async function send<T>(
         );
       return receipt as T;
     }
-    const data = featureResponse
-      ? (parseLosslessJson(raw) as Record<string, unknown>)
-      : JSON.parse(raw);
-    if (featureResponse) {
-      if (data.type !== "FeatureCollection" || !Array.isArray(data.features))
+    try {
+      if (!featureResponse) return JSON.parse(raw) as T;
+      const data = parseLosslessJson(raw) as Record<string, unknown> | null;
+      if (data?.type !== "FeatureCollection" || !Array.isArray(data.features))
         throw new Error("Invalid FeatureCollection");
       return {
         ...data,
@@ -135,8 +134,15 @@ export async function send<T>(
           geojson: stringify(f)!,
         })),
       } as T;
+    } catch {
+      throw new ApiError(
+        "服务返回的数据格式无效。",
+        response.status,
+        true,
+        undefined,
+        "invalid_response",
+      );
     }
-    return data as T;
   } catch (error) {
     if (signal?.aborted && requestSignal.reason === signal.reason)
       throw signal.reason;

@@ -350,29 +350,66 @@ test("HTTP admission and timeout errors match SDK uncertainty and fallback codes
   }
 });
 
-test("workspace creation and restore return metadata without SDK handle methods", async () => {
+test("workspace creation and restore return metadata directly while preserving BFF JSON", async (context) => {
   const savedFetch = globalThis.fetch;
   const savedSecret = process.env.GL_WEB_SESSION_SECRET;
   process.env.GL_WEB_SESSION_SECRET = "test-only-session-secret-".repeat(3);
-  globalThis.fetch = async () =>
-    new Response(
-      '{"workspace":"w","base_revision":1,"version":2,"status":"open"}',
-    );
+  const fetch = context.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(
+        '{"workspace":"w","base_revision":9007199254740993,"version":2,"status":"open"}',
+      ),
+  );
   try {
     const client = consoleClient("test-session");
-    const results = [
-      await client.createWorkspace("p"),
-      await client.restore("p", 1n),
-    ];
-    for (const result of results) {
-      assert.deepEqual(Object.keys(result), ["info"]);
-      assert.equal(result.info.id, "w");
-      assert.equal(result.info.version, 2n);
-      // @ts-expect-error HTTP metadata must not promise stateful SDK methods.
-      assert.equal(result.save, undefined);
-      // @ts-expect-error HTTP metadata must not promise stateful SDK methods.
-      assert.equal(result.publish, undefined);
-    }
+    const metadata = {
+      workspace: "w",
+      baseRevision: 9007199254740993n,
+      version: 2n,
+      status: "open",
+      id: "w",
+    };
+    const browser = {
+      ...metadata,
+      baseRevision: "9007199254740993",
+      version: "2",
+    };
+    assert.deepEqual(await client.createWorkspace("p"), metadata);
+    assert.deepEqual(await client.restore("p", 1n), metadata);
+    assert.deepEqual(
+      JSON.parse(
+        encode(
+          await execute(client, { action: "createWorkspace", project: "p" }),
+        ),
+      ),
+      browser,
+    );
+    assert.deepEqual(
+      JSON.parse(
+        encode(
+          await execute(client, {
+            action: "restore",
+            project: "p",
+            revision: "1",
+          }),
+        ),
+      ),
+      browser,
+    );
+    assert.deepEqual(
+      fetch.mock.calls.map(({ arguments: [url, init] }) => [
+        new URL(String(url)).pathname,
+        init?.body,
+      ]),
+      [
+        ["/api/v1/create_workspace", '{"project":"p"}'],
+        ["/api/v1/restore", '{"project":"p","revision":1}'],
+        ["/api/v1/create_workspace", '{"project":"p"}'],
+        ["/api/v1/restore", '{"project":"p","revision":1}'],
+      ],
+    );
   } finally {
     globalThis.fetch = savedFetch;
     if (savedSecret === undefined) delete process.env.GL_WEB_SESSION_SECRET;
