@@ -279,7 +279,20 @@ fn key_rotation_scopes_source_session_expiry_and_secret_storage() -> TestResult 
             .status,
         403
     );
-    f.app.auth_operation(Some(&user),"update_api_key",json!({"key_id":key["credential"]["id"],"name":"renamed","expires_at":"2099-01-01T00:00:00Z","current_password":PASSWORD}))?;
+    let update = |mut input: Value| {
+        input["key_id"] = key["credential"]["id"].clone();
+        input["current_password"] = json!(PASSWORD);
+        f.app.auth_operation(Some(&user), "update_api_key", input)
+    };
+    let expires = update(json!({"expires_at":"2099-01-01T00:00:00Z"}))?;
+    assert_eq!(expires["expires_at"], "2099-01-01T00:00:00.000Z");
+    let renamed = update(json!({"name":"renamed"}))?;
+    assert_eq!(renamed["expires_at"], expires["expires_at"]);
+    assert_eq!(renamed["name"], "renamed");
+    assert_eq!(
+        update(json!({"expires_at":null}))?["expires_at"],
+        Value::Null
+    );
     let listed = f
         .app
         .auth_operation(Some(&user), "list_api_keys", json!({}))?;
@@ -780,6 +793,7 @@ fn postgis_authentication_parity_and_atomicity() -> TestResult {
             json!({"current_password":INITIAL,"new_password":PASSWORD}),
         )?;
         let admin = app.authenticate_session(login["session"].as_str().ok_or("session")?)?;
+        assert_encoded_write_budgets(&app, &admin)?;
         let call = |op: &str, mut input: Value| {
             if !matches!(op, "me" | "logout" | "list_users" | "list_api_keys") {
                 input["current_password"] = json!(PASSWORD);
@@ -872,6 +886,7 @@ fn postgis_authentication_parity_and_atomicity() -> TestResult {
 #[test]
 fn auth_response_failure_rolls_back_credentials_and_audit() -> TestResult {
     let f = Fixture::new()?;
+    assert_encoded_write_budgets(&f.app, &f.admin)?;
     let db = rusqlite::Connection::open(&f.path)?;
     let before: i64 = db.query_row("SELECT count(*) FROM gl_auth_audit", [], |r| r.get(0))?;
     for app in [
@@ -881,7 +896,7 @@ fn auth_response_failure_rolls_back_credentials_and_audit() -> TestResult {
         })),
     ] {
         let error = app
-            .auth_operation(
+            .auth_operation_json(
                 Some(&f.admin),
                 "create_api_key",
                 json!({"name":"rollback","current_password":PASSWORD}),
@@ -900,6 +915,41 @@ fn auth_response_failure_rolls_back_credentials_and_audit() -> TestResult {
             before
         );
     }
+    Ok(())
+}
+
+fn assert_encoded_write_budgets(app: &Application, admin: &AuthenticatedIdentity) -> TestResult {
+    let list_projects = || app.execute_authenticated(admin, "list_projects", json!({}));
+    let list_keys = || app.auth_operation(Some(admin), "list_api_keys", json!({}));
+    let initial_projects = list_projects()?;
+    let initial_keys = list_keys()?;
+    let limited = app.clone().with_response_limit(400);
+    let name = "\\".repeat(256);
+    for result in [
+        limited.execute_authenticated_json(admin, "create_project", json!({"name":name})),
+        limited.auth_operation_json(
+            Some(admin),
+            "create_api_key",
+            json!({"name":name,"current_password":PASSWORD}),
+        ),
+    ] {
+        let error = result.err().ok_or("oversized mutation committed")?;
+        assert_eq!(error.status, 413);
+        assert_eq!(
+            error.body["error"]["message"],
+            "response exceeds byte budget; reduce page size"
+        );
+    }
+    assert_eq!(initial_projects, list_projects()?);
+    assert_eq!(initial_keys, list_keys()?);
+    assert_eq!(
+        app.execute_authenticated_json(admin, "list_projects", json!({}))?,
+        serde_json::to_vec(&initial_projects)?
+    );
+    assert_eq!(
+        app.auth_operation_json(Some(admin), "list_api_keys", json!({}))?,
+        serde_json::to_vec(&initial_keys)?
+    );
     Ok(())
 }
 
