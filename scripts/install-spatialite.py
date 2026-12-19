@@ -14,6 +14,8 @@ from pathlib import Path, PurePosixPath
 import shutil
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 
@@ -42,6 +44,22 @@ def verified(archive: Path, package: dict) -> bool:
         return False
     with archive.open('rb') as source:
         return hashlib.file_digest(source, 'sha256').hexdigest() == package['sha256']
+
+
+def open_package(url: str):
+    request = urllib.request.Request(url, headers={
+        'User-Agent': 'GeoLedger-SpatiaLite-installer/1 (+https://github.com/mapseekai/geoledger)',
+    })
+    for delay in (1, 2, 4, 8):
+        try:
+            return urllib.request.urlopen(request, timeout=90)
+        except urllib.error.HTTPError as error:
+            if error.code != 403:
+                raise
+            error.close()
+            print(f'OSGeo4W returned 403 for {url}, retrying in {delay}s', flush=True)
+            time.sleep(delay)
+    return urllib.request.urlopen(request, timeout=90)
 
 
 def main() -> None:
@@ -75,7 +93,7 @@ def main() -> None:
             if not verified(archive, package):
                 with tempfile.TemporaryDirectory(dir=cache) as download:
                     pending = Path(download) / archive.name
-                    with urllib.request.urlopen(url, timeout=90) as response, pending.open('wb') as output:
+                    with open_package(url) as response, pending.open('wb') as output:
                         shutil.copyfileobj(response, output)
                     if not verified(pending, package):
                         raise ValueError(f'checksum mismatch: {package["name"]}')

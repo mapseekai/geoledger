@@ -354,6 +354,24 @@ class PolicyTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
+    def test_osgeo_intermittent_forbidden(self):
+        url = 'https://download.osgeo.org/osgeo4w/v2/test.tar.bz2'
+        def failure(code):
+            return installer.urllib.error.HTTPError(url, code, 'failed', {}, None)
+
+        with patch.object(installer.time, 'sleep') as sleep, \
+             patch.object(installer.urllib.request, 'urlopen') as request:
+            request.side_effect = [failure(403), io.BytesIO(b'ok')]
+            with installer.open_package(url) as response:
+                self.assertEqual(response.read(), b'ok')
+            sleep.assert_called_once_with(1)
+            for code, attempts in ((403, 5), (404, 1)):
+                request.reset_mock()
+                request.side_effect = failure(code)
+                with self.assertRaises(installer.urllib.error.HTTPError):
+                    installer.open_package(url)
+                self.assertEqual(request.call_count, attempts)
+
     def test_only_verified_downloads_enter_persistent_cache(self):
         data = io.BytesIO()
         with tarfile.open(fileobj=data, mode='w:bz2') as output:
