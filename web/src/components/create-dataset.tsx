@@ -115,7 +115,7 @@ export function CreateDatasetDialog({
                   file,
                   crs: importCrs || undefined,
                 });
-              });
+              }).finally(() => setProgress(""));
               if (!result.shape)
                 throw new Error(
                   "请上传至少包含一个有坐标要素的文件，以自动识别几何类型和坐标维度。",
