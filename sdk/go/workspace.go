@@ -67,6 +67,9 @@ func (w *Workspace) Refresh(ctx context.Context) (WorkspaceInfo, error) {
 	w.info = info
 	return w.info, nil
 }
+
+// Save upserts a complete GeoJSON Feature with a nonempty string id. The
+// supplied Feature replaces the previous feature in full in the draft.
 func (w *Workspace) Save(ctx context.Context, dataset string, feature any) (SaveResult, error) {
 	raw, err := json.Marshal(feature)
 	if err != nil {
