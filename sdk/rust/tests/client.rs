@@ -592,6 +592,45 @@ impl Drop for TestServer {
     }
 }
 
+#[tokio::test]
+async fn handle_debug_excludes_connection_and_publication_details() -> TestResult {
+    let service = Service::default();
+    service
+        .publication_replies
+        .lock()
+        .map_err(|_| "lock")?
+        .push_back(Err(Status::unavailable("response lost")));
+    let server = TestServer::start(service, usize::MAX, usize::MAX).await?;
+    let client = Client::connect(&server.endpoint, API_KEY, ConnectOptions::default()).await?;
+    let project = "project-private-id";
+    let mut workspace = client.create_workspace(project).await?;
+    assert!(
+        workspace
+            .publish("private publication message")
+            .await
+            .is_err()
+    );
+    let intent = workspace.pending_publication().ok_or("lost intent")?;
+
+    for output in [
+        format!("{client:?}"),
+        format!("{client:#?}"),
+        format!("{workspace:?}"),
+        format!("{workspace:#?}"),
+    ] {
+        for private in [
+            API_KEY,
+            &server.endpoint,
+            project,
+            &intent.request_id,
+            &intent.message,
+        ] {
+            assert!(!output.contains(private), "Debug leaked a private field");
+        }
+    }
+    Ok(())
+}
+
 fn project_reply(name: String) -> wire::ProjectReply {
     wire::ProjectReply {
         project: "project".into(),

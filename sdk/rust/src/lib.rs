@@ -2,10 +2,17 @@
 mod input;
 mod models;
 use geoledger_rpc::v1 as pb;
-pub use models::*;
+#[doc(inline)]
+pub use models::{
+    AddField, AuditEvent, AuditPage, Change, ChangeCounts, ChangeSummary, Commit, CommitChanges,
+    Conflict, Conflicts, Dataset, DatasetChangeCounts, DatasetSchema, Diff, DiscardResult, Edit,
+    FeaturePage, FeatureQuery, HistoryPage, Member, Page, PostgisTable, Project, Publication,
+    PublicationResult, RebaseResult, ResolutionResult, SaveResult, SchemaChange, SchemaEdit,
+    SchemaField, SchemaQuery, ServerInfo, WorkspaceInfo,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 use tonic::{
     Request, Status,
     metadata::MetadataValue,
@@ -220,6 +227,11 @@ type Transport = pb::geo_ledger_client::GeoLedgerClient<
 #[derive(Clone)]
 pub struct Client {
     rpc: Transport,
+}
+impl fmt::Debug for Client {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Client").finish_non_exhaustive()
+    }
 }
 fn response_error() -> Error {
     Error {
@@ -984,6 +996,14 @@ pub struct Workspace {
     project: String,
     info: WorkspaceInfo,
     pending: Option<Publication>,
+}
+impl fmt::Debug for Workspace {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Workspace")
+            .field("version", &self.info.version)
+            .field("has_pending_publication", &self.pending.is_some())
+            .finish_non_exhaustive()
+    }
 }
 impl Workspace {
     pub fn id(&self) -> &str {
