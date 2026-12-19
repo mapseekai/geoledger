@@ -37,6 +37,13 @@ def extract(source: Path, target: Path) -> None:
                 raise ValueError(f'unsupported archive member: {member.name}')
 
 
+def verified(archive: Path, package: dict) -> bool:
+    if not archive.is_file() or archive.stat().st_size != package['bytes']:
+        return False
+    with archive.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest() == package['sha256']
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--destination', type=Path, required=True)
@@ -65,16 +72,14 @@ def main() -> None:
             if not url.startswith('https://download.osgeo.org/osgeo4w/v2/'):
                 raise ValueError('untrusted download origin')
             archive = cache / url.rsplit('/', 1)[1]
-            if not archive.exists():
-                with urllib.request.urlopen(url, timeout=90) as response, archive.open('wb') as output:
-                    shutil.copyfileobj(response, output)
-            with archive.open('rb') as source:
-                sha = hashlib.sha256()
-                while data := source.read(1024 * 1024):
-                    sha.update(data)
-                digest = sha.hexdigest()
-            if archive.stat().st_size != package['bytes'] or digest != package['sha256']:
-                raise ValueError(f'checksum mismatch: {package["name"]}')
+            if not verified(archive, package):
+                with tempfile.TemporaryDirectory(dir=cache) as download:
+                    pending = Path(download) / archive.name
+                    with urllib.request.urlopen(url, timeout=90) as response, pending.open('wb') as output:
+                        shutil.copyfileobj(response, output)
+                    if not verified(pending, package):
+                        raise ValueError(f'checksum mismatch: {package["name"]}')
+                    pending.replace(archive)
             extract(archive, stage)
             print(f'Verified {package["name"]} {package["version"]}', flush=True)
         if not (stage / 'bin/mod_spatialite.dll').is_file():

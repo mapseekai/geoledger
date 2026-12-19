@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -353,6 +354,42 @@ class PolicyTests(unittest.TestCase):
 
 
 class InstallerTests(unittest.TestCase):
+    def test_only_verified_downloads_enter_persistent_cache(self):
+        data = io.BytesIO()
+        with tarfile.open(fileobj=data, mode='w:bz2') as output:
+            dll = tarfile.TarInfo('bin/mod_spatialite.dll')
+            dll.size = 1
+            output.addfile(dll, io.BytesIO(b'x'))
+        payload = data.getvalue()
+        package = {
+            'name': 'libspatialite', 'version': 'test', 'requires': [],
+            'url': 'https://download.osgeo.org/osgeo4w/v2/test.tar.bz2',
+            'bytes': len(payload), 'sha256': hashlib.sha256(payload).hexdigest(),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache, destination, manifest = root / 'cache', root / 'app', root / 'lock.json'
+            archive = cache / 'test.tar.bz2'
+            manifest.write_text(json.dumps({'schema': 1, 'platform': 'windows-x86_64',
+                                            'packages': [package]}))
+            def install(target):
+                with patch.object(sys, 'argv', ['install', '--manifest', str(manifest),
+                                               '--cache-dir', str(cache), '--destination', str(target)]):
+                    installer.main()
+
+            with patch.object(installer.urllib.request, 'urlopen', return_value=io.BytesIO(payload[:5])):
+                with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                    install(destination)
+            self.assertFalse(destination.exists())
+            self.assertEqual(list(cache.iterdir()), [])
+            archive.write_bytes(b'x' * len(payload))
+            with patch.object(installer.urllib.request, 'urlopen', return_value=io.BytesIO(payload)) as download:
+                install(destination)
+                install(root / 'second')
+                download.assert_called_once()
+            self.assertEqual(archive.read_bytes(), payload)
+            self.assertEqual((destination / 'bin/mod_spatialite.dll').read_bytes(), b'x')
+
     def test_archive_traversal_and_links_rejected(self):
         for name, link in (('../escape', False), ('C:/escape', False), ('bin/link', True)):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
@@ -620,6 +657,79 @@ class ProductionRoleTests(unittest.TestCase):
 resume = load('resume', 'release-resume.py')
 
 class ReleaseResumeTests(unittest.TestCase):
+    def test_pypi_requires_valid_metadata_unless_version_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / 'dist'
+            dist.mkdir()
+            wheel = dist / 'client.whl'
+            wheel.write_bytes(b'pending wheel')
+            output = root / 'output'
+            with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
+                for body in (b'', b'{', b'null', b'{}', b'{"urls":{}}'):
+                    with self.subTest(body=body), patch.object(resume, 'fetch', return_value=body):
+                        with self.assertRaises(ValueError):
+                            resume.pypi(dist, '0.3.0-alpha.2')
+                        self.assertFalse(output.exists())
+                        self.assertEqual(wheel.read_bytes(), b'pending wheel')
+                not_found = resume.urllib.error.HTTPError('https://pypi.org', 404, 'Not found', None, None)
+                with patch.object(resume.urllib.request, 'urlopen', side_effect=not_found):
+                    resume.pypi(dist, '0.3.0-alpha.2')
+                self.assertEqual(output.read_text(), 'pending=true\n')
+                output.unlink()
+                with patch.object(resume, 'fetch', return_value=b'{"urls":[]}'):
+                    resume.pypi(dist, '0.3.0-alpha.2')
+                self.assertEqual(output.read_text(), 'pending=true\n')
+                self.assertEqual(wheel.read_bytes(), b'pending wheel')
+
+    def test_pypi_rejects_malformed_file_entries_before_pruning(self):
+        data = self.archive()
+        existing = {
+            'filename': 'client.tar.gz',
+            'url': 'https://example.test/file',
+            'digests': {'sha256': hashlib.sha256(data).hexdigest()},
+        }
+        other = {**existing, 'filename': 'other.whl'}
+        invalid_entries = {
+            'non-object': None,
+            'null filename': {**other, 'filename': None},
+            'empty filename': {**other, 'filename': ''},
+            'blank filename': {**other, 'filename': ' '},
+            'POSIX path': {**other, 'filename': '../other.whl'},
+            'Windows path': {**other, 'filename': r'..\other.whl'},
+            'Windows drive-relative path': {**other, 'filename': 'C:other.whl'},
+            'trailing whitespace': {**other, 'filename': 'other.whl '},
+            'internal whitespace': {**other, 'filename': 'other file.whl'},
+            'NUL byte': {**other, 'filename': 'other\x00.whl'},
+            'control character': {**other, 'filename': 'other\x7f.whl'},
+            'dot filename': {**other, 'filename': '.'},
+            'dot-dot filename': {**other, 'filename': '..'},
+            'missing URL and digest': {'filename': 'other.whl'},
+            'HTTP URL': {**other, 'url': 'http://example.test/file'},
+            'missing hostname': {**other, 'url': 'https:///file'},
+            'whitespace hostname': {**other, 'url': 'https:// /file'},
+            'invalid port': {**other, 'url': 'https://example.test:invalid/file'},
+            'missing digest': {**other, 'digests': {}},
+            'short digest': {**other, 'digests': {'sha256': 'a' * 63}},
+            'nonhex digest': {**other, 'digests': {'sha256': 'g' * 64}},
+            'duplicate filename': existing,
+        }
+        for defect, entry in invalid_entries.items():
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                dist = root / 'dist'
+                dist.mkdir()
+                path = dist / existing['filename']
+                path.write_bytes(data)
+                output = root / 'output'
+                body = json.dumps({'urls': [existing, entry]}).encode()
+                with patch.dict(os.environ, GITHUB_OUTPUT=str(output)), patch.object(resume, 'fetch', side_effect=[body, data]) as fetch:
+                    with self.assertRaises(ValueError):
+                        resume.pypi(dist, '0.3.0-alpha.2')
+                fetch.assert_called_once()
+                self.assertFalse(output.exists())
+                self.assertEqual(path.read_bytes(), data)
+
     def archive(self, value=b'client', mtime=1):
         import io, tarfile
         output = io.BytesIO()
@@ -652,13 +762,17 @@ class ReleaseResumeTests(unittest.TestCase):
             with self.assertRaises(ValueError): resume.go('test/repo', 'v1', 'b' * 40)
 
     def test_pypi_partial_upload_only_keeps_missing_files(self):
-        import hashlib, os
         data = self.archive()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); dist = root / 'dist'; dist.mkdir()
             (dist / 'client.tar.gz').write_bytes(data)
             (dist / 'client.whl').write_bytes(b'pending wheel')
-            metadata = json.dumps({'urls': [{'filename': 'client.tar.gz', 'url': 'https://example.test/file', 'digests': {'sha256': hashlib.sha256(data).hexdigest()}}]}).encode()
+            entry = {
+                'filename': 'client.tar.gz',
+                'url': 'https://example.test/file',
+                'digests': {'sha256': hashlib.sha256(data).hexdigest()},
+            }
+            metadata = json.dumps({'urls': [entry, {**entry, 'filename': 'other.whl'}]}).encode()
             with patch.object(resume, 'fetch', side_effect=[metadata, data]), patch.dict(os.environ, GITHUB_OUTPUT=str(root / 'output')):
                 resume.pypi(dist, '0.3.0-alpha.2')
             self.assertEqual([p.name for p in dist.iterdir()], ['client.whl'])
@@ -679,7 +793,6 @@ class ReleaseResumeTests(unittest.TestCase):
                 write.assert_not_called()
 
     def test_existing_python_release_skips_only_after_verification(self):
-        import hashlib, os
         data = self.archive()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); dist = root / 'dist'; dist.mkdir()
@@ -687,6 +800,7 @@ class ReleaseResumeTests(unittest.TestCase):
             metadata = json.dumps({'urls': [{'filename': 'client.tar.gz', 'url': 'https://example.test/file', 'digests': {'sha256': hashlib.sha256(data).hexdigest()}}]}).encode()
             with patch.object(resume, 'fetch', side_effect=[metadata, data]), patch.dict(os.environ, GITHUB_OUTPUT=str(root / 'output')):
                 resume.pypi(dist, '0.3.0-alpha.2')
+            self.assertEqual(list(dist.iterdir()), [])
             self.assertEqual((root / 'output').read_text(), 'pending=false\n')
 
     def test_published_release_cannot_receive_missing_assets(self):
