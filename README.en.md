@@ -120,7 +120,7 @@ Copy the generated random value into `GL_WEB_SESSION_SECRET` in `web/.env.local`
 npm --prefix web run dev
 ```
 
-Open `http://localhost:3000`, sign in with the initial administrator credentials, change the password, and create an API key. Save the key as the plain-text file `./api-key`. On Unix, set private permissions and verify the CLI:
+Open `http://localhost:3000`, sign in with the initial administrator credentials, change the password, and create an API key. In the repository root, create a plain-text file named `./api-key` that only you can read and write. Save the key in that file. On Unix, use these commands to set the permissions and verify the CLI connection.
 
 ```sh
 chmod 600 ./api-key
@@ -129,7 +129,7 @@ curl --fail http://127.0.0.1:7881/ready
 ./target/debug/gl --api-key-file ./api-key projects
 ```
 
-`info` reports the protocol, storage backend, and request specifications. See [Getting Started](docs/getting-started.md) for setup details and the [Console Guide](docs/console.md) for interface walkthroughs.
+`info` shows the server version, storage backend, storage format version, and request size limit. See [Getting Started](docs/getting-started.md) for setup details and the [Console Guide](docs/console.md) for interface walkthroughs.
 
 ## Collaboration Workflow
 

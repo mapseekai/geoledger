@@ -4,6 +4,7 @@
 /.reference/
 
 *tokens*.json
+/api-key
 
 /geoledger-data/
 node_modules/

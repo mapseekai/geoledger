@@ -120,7 +120,7 @@ openssl rand -base64 48
 npm --prefix web run dev
 ```
 
-访问 `http://localhost:3000`，用初始管理员凭据登录并修改密码，随后创建 API Key。将 Key 保存为 `./api-key` 纯文本文件；在 Unix 上设置私有权限后验证 CLI：
+访问 `http://localhost:3000`，用初始管理员凭据登录并修改密码，随后创建 API Key。在仓库根目录创建仅自己可读写的纯文本文件 `./api-key`，将密钥写入该文件。以下命令在 Unix 上设置文件权限并验证 CLI 连接。
 
 ```sh
 chmod 600 ./api-key
@@ -129,7 +129,7 @@ curl --fail http://127.0.0.1:7881/ready
 ./target/debug/gl --api-key-file ./api-key projects
 ```
 
-`info` 输出协议、存储后端和请求规格。详细启动步骤见[快速开始](docs/getting-started.md)，界面操作见[控制台教程](docs/console.md)。
+`info` 显示服务端版本、存储后端、存储格式版本和请求大小限制。详细启动步骤见[快速开始](docs/getting-started.md)，界面操作见[控制台教程](docs/console.md)。
 
 ## 协作工作流
 

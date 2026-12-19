@@ -2,7 +2,7 @@
 
 [项目概览](../README.md) · [控制台操作](console.md) · [API 与 SDK](api.md) · [生产运行](production.md)
 
-本指南从新克隆的仓库启动默认 SQLite 服务，验证 CLI 连接，并选择 Web、SDK 或 PostGIS 接入。命令从仓库根目录执行；服务进程保持在独立终端运行。
+本指南从新克隆的仓库启动默认 SQLite 服务，通过控制台创建 API Key，再用 CLI 验证连接。命令从仓库根目录执行，服务进程保持在独立终端运行。
 
 ## 获取代码
 
@@ -10,7 +10,7 @@
 
 ## 环境准备
 
-Rust 最低版本由 [Cargo.toml](../Cargo.toml) 定义为 1.89；主 CI 使用 1.92，Dockerfile 的构建工具链固定为 1.98。通过已安装的 rustup 配置一致的工具链：
+[Cargo.toml](../Cargo.toml) 要求 Rust 1.89 或更高版本。主 CI 使用 1.92，[Dockerfile](../Dockerfile) 的构建工具链固定为 1.100。通过已安装的 rustup 配置一致的工具链：
 
 ```sh
 rustup toolchain install 1.92.0 --profile minimal --component rustfmt,clippy
@@ -19,13 +19,15 @@ rustup override set 1.92.0
 
 工具安装入口：[Rust / rustup](https://www.rust-lang.org/tools/install)、[protoc](https://github.com/protocolbuffers/protobuf/releases)、[Node.js 22](https://nodejs.org/en/download)、[Python 3.11+](https://www.python.org/downloads/)。Web 使用 Node.js 22，仓库脚本使用 Python 3 和 Bash。
 
+默认 SQLite 后端还需要 SpatiaLite 5。请从可信来源安装扩展及其原生依赖。若系统无法自动找到 `mod_spatialite`，在运行服务和测试的终端将 `GL_SPATIALITE_EXTENSION` 设置为已安装扩展的绝对路径。
+
 ### Linux
 
 Ubuntu/Debian 安装 C 工具链、protoc 和连接库：
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential cmake protobuf-compiler pkg-config libssl-dev python3 python3-venv curl
+sudo apt-get install -y build-essential cmake protobuf-compiler pkg-config libssl-dev libsqlite3-mod-spatialite python3 python3-venv curl
 ```
 
 ### macOS
@@ -34,7 +36,8 @@ sudo apt-get install -y build-essential cmake protobuf-compiler pkg-config libss
 
 ```sh
 xcode-select --install
-brew install cmake protobuf pkg-config openssl@3 python@3.12 node@22
+brew install cmake protobuf pkg-config openssl@3 libspatialite python@3.12 node@22
+export GL_SPATIALITE_EXTENSION="$(brew --prefix libspatialite)/lib/mod_spatialite.dylib"
 export PATH="$(brew --prefix node@22)/bin:$PATH"
 export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 ```
@@ -87,20 +90,24 @@ cargo build --locked --bins
 
 ```sh
 curl --fail http://127.0.0.1:7881/ready
-./target/debug/gl --api-key-file ./api-key info
 ```
 
-就绪检查返回 `{"ok":true}`，CLI 输出版本、后端和请求规格。SQLite 随二进制提供，业务数据由服务端持久化。Ctrl+C 可让服务完成在途请求后退出。
+就绪检查返回 `{"ok":true}`。SQLite 随二进制提供，业务数据由服务端持久化。Ctrl+C 可让服务完成在途请求后退出。
 
 ## 连接控制台
 
-按 [Web 本地启动](../web/README.md#本地启动) 构建 TS SDK、安装依赖、配置 `web/.env.local` 并运行开发服务器。访问配置中的 `GL_WEB_ORIGIN`，以初始管理员用户名和密码登录，修改密码后在“API Key”创建密钥并保存为 `./api-key`（0600）。
+按 [Web 本地启动](../web/README.md#本地启动) 构建 TS SDK、安装依赖、配置 `web/.env.local` 并运行开发服务器。访问配置中的 `GL_WEB_ORIGIN`，以初始管理员用户名和密码登录，修改密码后在“API Key”创建密钥。
+
+在仓库根目录创建仅自己可读写的纯文本文件 `./api-key`。在 Linux 和 macOS 上，先对空文件执行 `chmod 600 ./api-key`，再写入密钥。不要将密钥提交到版本库。
 
 登录后按照 [控制台教程](console.md#添加第一条要素) 创建项目、数据集和工作区，添加要素并发布第一个版本。
 
 ## 连接 CLI
 
+确认已按上节创建 `./api-key`。`info` 会输出服务端版本、存储后端和存储格式版本。
+
 ```sh
+./target/debug/gl --api-key-file ./api-key info
 ./target/debug/gl --api-key-file ./api-key projects
 printf '%s\n' '{"name":"城市道路"}' | ./target/debug/gl --api-key-file ./api-key call create_project
 ```
@@ -135,7 +142,7 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 ./target/debug/geoledger-server --storage postgis --data-dir ./geoledger-data
 ```
 
-启动时直接将空库初始化为格式 18，并校验已有库的当前格式（见 [存储格式](production.md#存储格式)）。连接默认 `sslmode=verify-full`，私有 CA 通过 `sslrootcert=<PEM 文件>` 指定；本机无 TLS 的开发库使用 `sslmode=disable`，参数说明见 [PostgreSQL TLS](security.md#postgresql-tls)。后端配置选择相应数据库，跨后端迁移使用 `geoledger-server export`、`import` 与 `verify`（见 [备份与恢复](production.md#备份与恢复)）。两种后端沿用相同的 CLI、SDK 与控制台流程。
+启动时直接将空库初始化为格式 19，并校验已有库的当前格式（见 [存储格式](production.md#存储格式)）。连接默认 `sslmode=verify-full`，私有 CA 通过 `sslrootcert=<PEM 文件>` 指定；本机无 TLS 的开发库使用 `sslmode=disable`，参数说明见 [PostgreSQL TLS](security.md#postgresql-tls)。后端配置选择相应数据库，跨后端迁移使用 `geoledger-server export`、`import` 与 `verify`（见 [备份与恢复](production.md#备份与恢复)）。两种后端沿用相同的 CLI、SDK 与控制台流程。
 
 ## 配置团队身份
 
