@@ -72,6 +72,12 @@ enum Backend {
     Sqlite(geoledger_spatialite::Connection),
     Postgis(postgres::Client),
 }
+
+fn sqlite_busy_timeout(remaining: Duration) -> Duration {
+    // SQLite adds up to one more retry second in signed 32-bit millisecond arithmetic.
+    remaining.min(Duration::from_millis((i32::MAX - 1_000) as u64))
+}
+
 struct Client {
     backend: Backend,
     deadline: Instant,
@@ -99,7 +105,8 @@ impl Client {
                     .progress_handler(1000, Some(move || Instant::now() >= deadline))
                     .map_err(sqlite_error)?;
                 let c = native.read().map_err(sqlite_error)?;
-                c.busy_timeout(timeout).map_err(sqlite_error)?;
+                c.busy_timeout(sqlite_busy_timeout(timeout))
+                    .map_err(sqlite_error)?;
                 c.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")
                     .map_err(sqlite_error)?;
                 let flags = FunctionFlags::SQLITE_UTF8
@@ -199,10 +206,12 @@ impl Client {
         match &mut self.backend {
             Backend::Sqlite(c) => {
                 let c = c.read().map_err(sqlite_error)?;
-                c.busy_timeout(self.deadline.saturating_duration_since(Instant::now()))
-                    .map_err(sqlite_error)?;
+                c.busy_timeout(sqlite_busy_timeout(
+                    self.deadline.saturating_duration_since(Instant::now()),
+                ))
+                .map_err(sqlite_error)?;
                 let mut stmt = c.prepare_cached(sql).map_err(sqlite_error)?;
-                for (i, v) in values.iter().enumerate() {
+                for (i, v) in values.into_iter().enumerate() {
                     if let Some(index) = stmt
                         .parameter_index(&format!("${}", i + 1))
                         .map_err(sqlite_error)?
@@ -210,10 +219,10 @@ impl Client {
                         use rusqlite::types::Value as V;
                         let v = match v {
                             Cell::Null => V::Null,
-                            Cell::Text(s) => V::Text(s.clone()),
-                            Cell::Integer(v) => V::Integer(*v),
-                            Cell::Real(v) => V::Real(*v),
-                            Cell::Bool(v) => V::Integer(i64::from(*v)),
+                            Cell::Text(s) => V::Text(s),
+                            Cell::Integer(v) => V::Integer(v),
+                            Cell::Real(v) => V::Real(v),
+                            Cell::Bool(v) => V::Integer(i64::from(v)),
                         };
                         stmt.raw_bind_parameter(index, v).map_err(sqlite_error)?;
                     }
@@ -321,8 +330,10 @@ impl Client {
         match &mut self.backend {
             Backend::Sqlite(c) => {
                 let c = c.read().map_err(sqlite_error)?;
-                c.busy_timeout(self.deadline.saturating_duration_since(Instant::now()))
-                    .map_err(sqlite_error)?;
+                c.busy_timeout(sqlite_busy_timeout(
+                    self.deadline.saturating_duration_since(Instant::now()),
+                ))
+                .map_err(sqlite_error)?;
                 c.execute_batch(sql).map_err(sqlite_error)
             }
             Backend::Postgis(c) => c.batch_execute(sql),
@@ -672,6 +683,48 @@ pub(crate) fn verify_sqlite_file(path: &std::path::Path, timeout: Duration) -> R
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sqlite_caps_only_the_lock_wait_for_long_deadlines() -> Result<()> {
+        let dir =
+            tempfile::tempdir().map_err(|e| Error::new(500, "test directory").caused_by(e))?;
+        let storage = Storage::Sqlite(dir.path().join("wait.db"));
+        let pool = Arc::new(postgres::Pool::default());
+        let mut client = Client::open(&storage, &pool, Duration::from_secs(3_000_000))?;
+        client.batch_execute("BEGIN; ROLLBACK;")?;
+        let row = client.query_one("PRAGMA busy_timeout", &[])?;
+        assert_eq!(row.get::<_, i64>(0usize)?, i64::from(i32::MAX) - 1_000);
+        assert!(client.deadline > Instant::now() + Duration::from_secs(2_500_000));
+        assert_eq!(sqlite_busy_timeout(Duration::ZERO), Duration::ZERO);
+        Ok(())
+    }
+
+    #[test]
+    fn sqlite_parameters_preserve_positions_nulls_and_owned_text() -> Result<()> {
+        let dir =
+            tempfile::tempdir().map_err(|e| Error::new(500, "test directory").caused_by(e))?;
+        let storage = Storage::Sqlite(dir.path().join("parameters.db"));
+        let pool = Arc::new(postgres::Pool::default());
+        let mut client = Client::open(&storage, &pool, Duration::from_secs(30))?;
+        let geojson = serde_json::json!({
+            "type": "Feature",
+            "properties": {"exact": 9007199254740993_u64, "text": "é".repeat(32_768)},
+            "geometry": {"type":"Point", "coordinates":[1, 2, 3]}
+        })
+        .to_string();
+        let absent: Option<String> = None;
+        let row = client.query_one(
+            "SELECT $3, $3, $1, $4, $5, $6",
+            &[&true, &"unused", &geojson, &absent, &7.5_f64],
+        )?;
+        assert_eq!(row.get::<_, String>(0usize)?, geojson);
+        assert_eq!(row.get::<_, String>(1usize)?, geojson);
+        assert_eq!(row.get::<_, i64>(2usize)?, 1);
+        assert_eq!(row.get::<_, Option<String>>(3usize)?, None);
+        assert!(matches!(row.0[4], Cell::Real(value) if value == 7.5));
+        assert_eq!(row.get::<_, Option<String>>(5usize)?, None);
+        Ok(())
+    }
 
     #[test]
     fn sqlite_drop_clears_cancellation_before_rollback() -> Result<()> {

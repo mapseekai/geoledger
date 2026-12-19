@@ -34,6 +34,49 @@ def executable(name: str, override: str) -> Path:
     return path
 
 
+class StartupConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.environment = {key: value for key, value in os.environ.items()
+                            if not key.startswith("GL_") or key == "GL_SPATIALITE_EXTENSION"}
+
+    def assert_server_rejects(self, name, value):
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / "data"
+            result = subprocess.run(
+                [executable("geoledger-server", "GL_SERVER_BIN"), "--data-dir", data,
+                 "--http", "127.0.0.1:0", "--grpc", "127.0.0.1:0"],
+                env={**self.environment, name: value}, capture_output=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(name.encode(), result.stderr)
+            self.assertNotIn(b"panicked", result.stderr)
+            self.assertNotIn(b"GeoLedger ready", result.stdout)
+            self.assertNotIn(b"secret-marker", result.stdout + result.stderr)
+            self.assertFalse(data.exists())
+
+    def test_invalid_limits_fail_before_storage(self):
+        for name, value in (
+            ("GL_MAX_CONCURRENCY", str(sys.maxsize)),
+            ("GL_REQUEST_TIMEOUT_SECS", str(2**64 - 1)),
+            ("GL_REQUEST_TIMEOUT_SECS", str(2**64 - 6)),
+        ):
+            with self.subTest(name=name, value=value):
+                self.assert_server_rejects(name, value)
+
+    @unittest.skipUnless(os.name == "posix", "non-UTF-8 environment")
+    def test_invalid_credentials_do_not_fall_back(self):
+        invalid = b"secret-marker\xff"
+        self.assert_server_rejects("GL_ADMIN_PASSWORD", invalid)
+        with tempfile.TemporaryDirectory() as root:
+            result = subprocess.run(
+                [executable("gl", "GL_CLI_BIN"), "--api-key-file", Path(root) / "missing", "info"],
+                env={**self.environment, "GL_API_KEY": invalid}, capture_output=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"GL_API_KEY", result.stderr)
+            self.assertNotIn(b"secret-marker", result.stdout + result.stderr)
+
+
 class ArchiveCliTests(unittest.TestCase):
     def setUp(self):
         server_binary = executable("geoledger-server", "GL_SERVER_BIN")

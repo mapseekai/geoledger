@@ -84,12 +84,23 @@ impl Service {
     }
     /// Construct all resource budgets before the service can be cloned.
     /// Clones share these budgets, rate limiters, metrics and draining state.
+    /// Concurrency is clamped to the semaphore's supported range. Timeouts
+    /// below one second become one second, and deadlines outside the platform
+    /// clock's range use the default request timeout.
     /// To use custom limits, replace `Service::new(app).with_limits(limits)`
     /// with `Service::new_with_limits(app, limits)`.
     pub fn new_with_limits(app: Application, limits: Limits) -> Self {
+        let request_timeout = limits.request_timeout.max(Duration::from_secs(1));
         let limits = Limits {
-            max_concurrency: limits.max_concurrency.max(1),
-            request_timeout: limits.request_timeout.max(Duration::from_secs(1)),
+            max_concurrency: limits.max_concurrency.clamp(1, Semaphore::MAX_PERMITS),
+            request_timeout: if std::time::Instant::now()
+                .checked_add(request_timeout)
+                .is_some()
+            {
+                request_timeout
+            } else {
+                Limits::default().request_timeout
+            },
             max_request_bytes: limits.max_request_bytes.clamp(1, u32::MAX as usize),
             max_response_bytes: limits.max_response_bytes.clamp(1, u32::MAX as usize),
             ..limits
@@ -335,6 +346,23 @@ mod tests {
             self.0.fetch_add(1, Ordering::SeqCst);
             Err(Error::new(401, "test authentication failed"))
         }
+    }
+
+    #[test]
+    fn embedded_service_normalizes_unrepresentable_limits() {
+        let service = Service::new_with_limits(
+            Application::with_backend(Arc::new(CountingStorage(AtomicUsize::new(0)))),
+            Limits {
+                max_concurrency: usize::MAX,
+                request_timeout: Duration::MAX,
+                ..Limits::default()
+            },
+        );
+        assert_eq!(service.limits().max_concurrency, Semaphore::MAX_PERMITS);
+        assert_eq!(
+            service.limits().request_timeout,
+            Limits::default().request_timeout
+        );
     }
 
     #[test]
