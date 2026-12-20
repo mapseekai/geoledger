@@ -6,6 +6,7 @@ on:
       - Dockerfile
       - scripts/alpine-packages.sh
       - scripts/image-gate.py
+      - scripts/merge-oci.py
       - .dockerignore
       - .security/**
       - scripts/rebuild-typescript.cjs
@@ -15,6 +16,8 @@ on:
       - .github/workflows/native-image.yml
 permissions:
   contents: read
+env:
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 concurrency:
   group: native-image-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -34,8 +37,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 100
     env:
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       ARCH: ${{ matrix.arch }}
+    outputs:
+      amd64: ${{ steps.layout.outputs.amd64 }}
+      arm64: ${{ steps.layout.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -47,6 +52,7 @@ jobs:
           driver-opts: image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
           cache-binary: false
       - name: Reimport the build stage by digest and load the verified runtime
+        id: layout
         shell: bash
         run: |
           set -euo pipefail
@@ -93,6 +99,9 @@ jobs:
           export_layout runtime --build-context "build=oci-layout://$work/build@$(cat "$work/build.root")"
           tar -C "$work/runtime" -cf - manifest.json blobs | docker load --platform "linux/$ARCH"
           cp "$work/runtime.config" "$RUNNER_TEMP/image-id"
+          echo "$ARCH=$(cat "$work/runtime.root")" >> "$GITHUB_OUTPUT"
+          rm "$work/runtime/manifest.json"
+          mv "$work/runtime" "$RUNNER_TEMP/native-layout"
       - name: Check runtime packages and exercise SQLite before and after restart
         shell: bash
         run: |
@@ -142,3 +151,59 @@ jobs:
             export GL_TEST_MEMBER_ID=$(cat "$root/api-key.member-id")
             "$root/sdk/bin/python" sdk/python/tests/smoke.py
           done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-oci-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native-layout
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  index:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: native-oci-*
+          path: ${{ runner.temp }}/native
+      - name: Verify the two tested layouts and their combined OCI index
+        env:
+          AMD64_ROOT: ${{ needs.image.outputs.amd64 }}
+          ARM64_ROOT: ${{ needs.image.outputs.arm64 }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 -B - <<'PY'
+          import json, os, runpy, tempfile
+          from pathlib import Path
+
+          merger = runpy.run_path("scripts/merge-oci.py")
+          gate = merger["gate"]
+          native = Path(os.environ["RUNNER_TEMP"]) / "native"
+          layouts = []
+          expected = {}
+          for arch in ("amd64", "arm64"):
+              layout = native / f"native-oci-{arch}"
+              root, images = gate.inventory(layout)
+              if root != os.environ[f"{arch.upper()}_ROOT"] or set(images) != {f"linux/{arch}"}:
+                  raise SystemExit(f"Unexpected native layout for {arch}: {root} {images}")
+              layouts.append(layout)
+              expected.update(images)
+
+          sha = os.environ["SOURCE_SHA"]
+          with tempfile.TemporaryDirectory() as tmp:
+              index = Path(tmp) / "index"
+              merger["merge"](layouts, index, sha)
+              root, images = gate.inventory(index)
+              if images != expected:
+                  raise SystemExit("Merged manifests differ from the tested images")
+              print(f"source={sha} combined={root}")
+              for platform, digest in images.items():
+                  manifest = json.loads((index / "blobs/sha256" / digest[7:]).read_text())
+                  print(f"{platform} manifest={digest} config={manifest['config']['digest']}")
+          PY
