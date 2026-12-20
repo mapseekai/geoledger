@@ -5,6 +5,7 @@ on:
     paths:
       - Dockerfile
       - scripts/alpine-packages.sh
+      - scripts/image-gate.py
       - .dockerignore
       - .security/**
       - scripts/rebuild-typescript.cjs
@@ -40,12 +41,50 @@ jobs:
         with:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - name: Build the selected commit on a native runner
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          driver: docker-container
+          driver-opts: image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+          cache-binary: false
+      - name: Reimport the build stage by digest and load the verified runtime
+        shell: bash
         run: |
+          set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(uname -m)" = "${{ matrix.machine }}"
-          docker build --platform "linux/$ARCH" --iidfile "$RUNNER_TEMP/image-id" \
-            --label "org.opencontainers.image.revision=$SOURCE_SHA" .
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          export_layout() {
+            local stage=$1
+            shift
+            docker buildx build --platform "linux/$ARCH" --sbom=true --provenance=mode=max \
+              --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+              --output "type=oci,dest=$work/$stage.tar" "$@" .
+            mkdir "$work/$stage"
+            tar -xf "$work/$stage.tar" -C "$work/$stage"
+            python3 - "$work/$stage" <<'PY'
+          import json, os, runpy, sys
+          from pathlib import Path
+
+          layout = Path(sys.argv[1])
+          gate = runpy.run_path("scripts/image-gate.py")
+          root, images = gate["inventory"](layout)
+          platform = "linux/" + os.environ["ARCH"]
+          if set(images) != {platform}:
+              raise SystemExit(f"Unexpected platforms: {images}")
+          manifest = images[platform]
+          gate["verify_image_identity"](layout, manifest, platform, os.environ["SOURCE_SHA"])
+          config = json.loads((layout / "blobs/sha256" / manifest[7:]).read_text())["config"]["digest"]
+          print(f"{layout.name} {platform} root={root} manifest={manifest} config={config}")
+          layout.with_suffix(".root").write_text(root)
+          layout.with_suffix(".config").write_text(config)
+          PY
+          }
+          export_layout build --target build
+          rm "$work/build.tar"
+          export_layout runtime --build-context "build=oci-layout://$work/build@$(cat "$work/build.root")"
+          docker load --platform "linux/$ARCH" --input "$work/runtime.tar"
+          cp "$work/runtime.config" "$RUNNER_TEMP/image-id"
       - name: Check runtime packages and exercise SQLite before and after restart
         shell: bash
         run: |
@@ -59,6 +98,7 @@ jobs:
             rm -rf "$root"
           }
           trap cleanup EXIT
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$image"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
           echo "source=$SOURCE_SHA platform=linux/$ARCH image=$image"
           docker run --rm --entrypoint sh "$image" -ec '
