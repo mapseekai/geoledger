@@ -4,7 +4,7 @@
 
 发布时把 `Unreleased` 改为版本号与日期（与 `Cargo.toml`、`sdk/ts/package.json`、`sdk/python/pyproject.toml` 一致），发布流程从对应段落生成 Release 说明。
 
-## [0.4.0-alpha.1] - 2026-11-18
+## [0.4.0] - 2026-12-20
 
 ### Breaking
 
@@ -15,6 +15,12 @@
 - 错误契约统一为当前结构化 envelope 和 `deadline_exceeded` 业务码；移除旧错误 JSON 形状与别名。没有业务详情的 gRPC OutOfRange 在四语言 SDK 中统一为资源限制及不确定结果。
 - Rust 嵌入 API 使用 `Application::initialize()`；自定义 backend 的 `feature_exists` 必须显式实现键探测。工作区编辑返回 `EditContext`/`DraftState`，schema 仓储方法必须实现，SQL 驱动细节收回内部。`Service` 的限制在构造时设置，移除运行中的 `with_limits`；SDK Error 使用构造器，诊断源不再允许外部 struct literal 初始化。
 - Rust 最低版本提高到 1.89，以采用修复的 rusqlite / SQLite 绑定。完整调用方迁移见 [0.4 迁移说明](docs/migration-0.4.md)。
+
+### Fixed
+
+- 控制台在建集失败后更正坐标系时重新解析文件，拒绝缺少坐标的 bbox 查询，并支持重试加载指定历史修订。
+- Python SDK 将循环引用和过深的 GeoJSON 输入映射为本地参数错误。TypeScript SDK 接受服务端允许的十进制小数。Go SDK 拒绝非法端口和不可编码的发布请求。
+- 服务启动时拒绝超出范围的配置，CLI 对编码错误的显式凭据报告错误，避免意外读取备用凭据。
 
 ### Changed
 
