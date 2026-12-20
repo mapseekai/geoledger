@@ -360,6 +360,18 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.check({**self.files, 'release.yml': release})
 
+    def test_quoted_publication_keys_preserve_boolean_policy(self):
+        for key in ('"publish_images"', "'publish_images'"):
+            for value in ('false', 'true', '"false"', '${{ inputs.publish }}'):
+                caller = self.files['dockerhub.yml'].replace('publish_images: true', f'{key}: {value} # flag')
+                files = {**self.files, 'extra.yaml': caller}
+                with self.subTest(key=key, value=value):
+                    if value == 'false':
+                        policy.check(files)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'publication'):
+                            policy.check(files)
+
     def test_publication_requires_explicit_release_opt_in(self):
         guard = '    if: success() && inputs.publish_images'
         for before, after in [
