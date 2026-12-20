@@ -161,6 +161,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/secure-images.yml
     with:
+      publish_images: true
       source_sha: ${{ github.sha }}
       version: ${{ needs.verify.outputs.version }}
       namespace: ghcr.io/${{ github.repository_owner }}

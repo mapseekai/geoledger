@@ -346,6 +346,23 @@ class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
     def test_current_graph(self): policy.check(self.files)
+    def test_publication_requires_explicit_release_opt_in(self):
+        guard = '    if: success() && inputs.publish_images'
+        for before, after in [
+            ('default: false', 'default: true'),
+            ('contents: read', 'contents: write'),
+            (guard, ''),
+            (guard, '    if: always() && inputs.publish_images'),
+            (guard, '    if: success()'),
+            ('  merge-scan:', '  merge-scan:\n    permissions:\n      packages: write'),
+            ('  publish:', '  extra:\n    runs-on: ubuntu-latest\n  publish:'),
+        ]:
+            with self.subTest(after=after), self.assertRaises(ValueError):
+                policy.check({**self.files, 'secure-images.yml': self.files['secure-images.yml'].replace(before, after, 1)})
+        for name in ('release.yml', 'dockerhub.yml', 'source-docker-release.yml'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                policy.check({**self.files, name: self.files[name].replace('publish_images: true', 'publish_images: false')})
+
     def test_receipt_verification_cannot_be_bypassed_or_publish(self):
         for name, before, after in [
             ('secure-images.yml', 'needs: [merge-scan, verify-receipt]', 'needs: merge-scan'),

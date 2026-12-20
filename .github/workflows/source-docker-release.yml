@@ -97,6 +97,7 @@ jobs:
       id-token: write
     uses: ./.github/workflows/secure-images.yml
     with:
+      publish_images: true
       source_sha: ${{ needs.validate.outputs.sha }}
       version: ${{ needs.validate.outputs.version }}
       namespace: docker.io/zwishing
