@@ -62,6 +62,7 @@ jobs:
               --output "type=oci,dest=$work/$stage.tar" "$@" .
             mkdir "$work/$stage"
             tar -xf "$work/$stage.tar" -C "$work/$stage"
+            rm "$work/$stage.tar"
             python3 - "$work/$stage" <<'PY'
           import json, os, runpy, sys
           from pathlib import Path
@@ -74,16 +75,23 @@ jobs:
               raise SystemExit(f"Unexpected platforms: {images}")
           manifest = images[platform]
           gate["verify_image_identity"](layout, manifest, platform, os.environ["SOURCE_SHA"])
-          config = json.loads((layout / "blobs/sha256" / manifest[7:]).read_text())["config"]["digest"]
+          image = json.loads((layout / "blobs/sha256" / manifest[7:]).read_text())
+          config = image["config"]["digest"]
           print(f"{layout.name} {platform} root={root} manifest={manifest} config={config}")
           layout.with_suffix(".root").write_text(root)
           layout.with_suffix(".config").write_text(config)
+          if layout.name == "runtime":
+              # Classic Docker needs a manifest.json view of the verified OCI blobs.
+              def blob(item):
+                  return "blobs/sha256/" + item["digest"][7:]
+              entry = {"Config": blob(image["config"]), "RepoTags": [],
+                       "Layers": [blob(layer) for layer in image["layers"]]}
+              (layout / "manifest.json").write_text(json.dumps([entry]))
           PY
           }
           export_layout build --target build
-          rm "$work/build.tar"
           export_layout runtime --build-context "build=oci-layout://$work/build@$(cat "$work/build.root")"
-          docker load --platform "linux/$ARCH" --input "$work/runtime.tar"
+          tar -C "$work/runtime" -cf - manifest.json blobs | docker load --platform "linux/$ARCH"
           cp "$work/runtime.config" "$RUNNER_TEMP/image-id"
       - name: Check runtime packages and exercise SQLite before and after restart
         shell: bash
