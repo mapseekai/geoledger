@@ -29,7 +29,9 @@ def check(files: dict[str, str]) -> None:
                          (images, ('build-scan', 'merge-scan', 'verify-receipt', 'publish')),
                          (ci, ('source', 'linux', 'web', 'msrv', 'windows', 'supply-chain', 'postgis-release'))):
         for name in names:
-            if re.search(r'^    if:', graph[name], re.M):
+            conditions = re.findall(r'^    if:.*$', graph[name], re.M)
+            expected = ['    if: success() && inputs.publish_images'] if graph is images and name == 'publish' else []
+            if conditions != expected:
                 raise ValueError(f'{name} must not override required-job execution conditions')
             if re.search(r'^\s+continue-on-error:\s*(?!false(?:\s|$))\S+', graph[name], re.M):
                 raise ValueError(f'{name} must propagate failures')
@@ -68,6 +70,20 @@ def check(files: dict[str, str]) -> None:
             or needs(images['verify-receipt']) != {'merge-scan'}
             or needs(images['publish']) != {'merge-scan', 'verify-receipt'}):
         raise ValueError('registry writes must wait for all build/scan matrix entries')
+    header = files['secure-images.yml'].split('\njobs:\n', 1)[0]
+    if not header.endswith('\npermissions:\n  contents: read'):
+        raise ValueError('image workflow must default to read-only permissions')
+    if not re.search(r'^      publish_images:\n(?:        description: .*\n)?        type: boolean\n        default: false$',
+                     header, re.M):
+        raise ValueError('image publication must default to disabled')
+    for caller in (release, hub, jobs(files['source-docker-release.yml'])):
+        if '      publish_images: true' not in caller['images'].splitlines():
+            raise ValueError('release workflows must explicitly request image publication')
+    if set(images) != {'build-scan', 'merge-scan', 'verify-receipt', 'publish'}:
+        raise ValueError('unexpected image workflow jobs')
+    for name in ('build-scan', 'merge-scan', 'verify-receipt'):
+        if re.search(r'\bwrite\s*$|secrets\.|login-action|image-gate\.py publish|cosign sign', images[name], re.M):
+            raise ValueError('registry access must stay in the opt-in publish job')
     check_receipt_handoff(files, images)
     if re.search(r'push:\s*true', files['secure-images.yml']):
         raise ValueError('build must not push before the scan')

@@ -2,6 +2,10 @@ name: Build, scan and publish immutable images
 on:
   workflow_call:
     inputs:
+      publish_images:
+        description: Allow registry writes after receipt verification
+        type: boolean
+        default: false
       source_sha:
         required: true
         type: string
@@ -209,6 +213,7 @@ jobs:
       root: ${{ needs.merge-scan.outputs.root }}
       receipt: ${{ needs.merge-scan.outputs.receipt }}
   publish:
+    if: success() && inputs.publish_images
     needs: [merge-scan, verify-receipt]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
