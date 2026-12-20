@@ -76,9 +76,19 @@ def check(files: dict[str, str]) -> None:
     if not re.search(r'^      publish_images:\n(?:        description: .*\n)?        type: boolean\n        default: false$',
                      header, re.M):
         raise ValueError('image publication must default to disabled')
-    for caller in (release, hub, jobs(files['source-docker-release.yml'])):
-        if '      publish_images: true' not in caller['images'].splitlines():
-            raise ValueError('release workflows must explicitly request image publication')
+    release_callers = {'release.yml', 'dockerhub.yml', 'source-docker-release.yml'}
+    for filename, workflow in files.items():
+        if filename == 'secure-images.yml':
+            continue
+        if filename in release_callers:
+            images_job = jobs(workflow)['images']
+            if '      publish_images: true' not in images_job.splitlines():
+                raise ValueError('release workflows must explicitly request image publication')
+            workflow = workflow.replace('      publish_images: true\n', '', 1)
+        for line in workflow.splitlines():
+            setting = line.partition('#')[0].strip()
+            if re.search(r'''\bpublish_images['"]?\s*:''', setting) and setting != 'publish_images: false':
+                raise ValueError(f'{filename}: only release image jobs may request publication')
     if set(images) != {'build-scan', 'merge-scan', 'verify-receipt', 'publish'}:
         raise ValueError('unexpected image workflow jobs')
     for name in ('build-scan', 'merge-scan', 'verify-receipt'):
@@ -318,7 +328,7 @@ def check_node_lock(lock: dict, recipe: str) -> None:
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     workflow = root / '.github/workflows'
-    check({p.name: p.read_text() for p in workflow.glob('*.yml')})
+    check({p.name: p.read_text() for p in workflow.iterdir() if p.suffix in {'.yml', '.yaml'}})
     for path in (root / 'Dockerfile',):
         check_bases(path.read_text())
     import json

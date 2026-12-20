@@ -344,8 +344,22 @@ class GateTests(unittest.TestCase):
 
 class PolicyTests(unittest.TestCase):
     def setUp(self):
-        self.files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
+        self.files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').iterdir()
+                      if p.suffix in {'.yml', '.yaml'}}
     def test_current_graph(self): policy.check(self.files)
+
+    def test_only_release_callers_can_request_publication(self):
+        template = self.files['dockerhub.yml']
+        for name in ('candidate-image.yml', 'other.yaml'):
+            for value in ('true', '${{ inputs.publish }}', '${{ always() }}'):
+                caller = template.replace('publish_images: true', f'publish_images: {value}')
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, 'publication'):
+                    policy.check({**self.files, name: caller})
+            policy.check({**self.files, name: template.replace('publish_images: true', 'publish_images: false # off')})
+        release = self.files['release.yml'] + '  another-job:\n' + policy.jobs(template)['images']
+        with self.assertRaises(ValueError):
+            policy.check({**self.files, 'release.yml': release})
+
     def test_publication_requires_explicit_release_opt_in(self):
         guard = '    if: success() && inputs.publish_images'
         for before, after in [
