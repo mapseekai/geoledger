@@ -26,7 +26,7 @@ def check(files: dict[str, str]) -> None:
     # failure propagation, or a required quality job is allowed to be skipped.
     for graph, names in ((release, ('quality', 'credentials', 'binaries', 'images', 'github-release', 'sdks', 'complete')),
                          (hub, ('quality', 'images')),
-                         (images, ('build-scan', 'merge-scan', 'publish')),
+                         (images, ('build-scan', 'merge-scan', 'verify-receipt', 'publish')),
                          (ci, ('source', 'linux', 'web', 'msrv', 'windows', 'supply-chain', 'postgis-release'))):
         for name in names:
             if re.search(r'^    if:', graph[name], re.M):
@@ -64,8 +64,11 @@ def check(files: dict[str, str]) -> None:
             raise ValueError('SDK retry verification and installed-package acceptance are required')
     if re.search(r'^        if:', sdk_steps, re.M):
         raise ValueError('SDK publication cannot silently skip a deliverable')
-    if needs(images['merge-scan']) != {'build-scan'} or needs(images['publish']) != {'merge-scan'}:
+    if (needs(images['merge-scan']) != {'build-scan'}
+            or needs(images['verify-receipt']) != {'merge-scan'}
+            or needs(images['publish']) != {'merge-scan', 'verify-receipt'}):
         raise ValueError('registry writes must wait for all build/scan matrix entries')
+    check_receipt_handoff(files, images)
     if re.search(r'push:\s*true', files['secure-images.yml']):
         raise ValueError('build must not push before the scan')
     for required in ('image-gate.py scan', 'platforms: linux/${{ matrix.arch }}', 'push: false', 'org.opencontainers.image.revision=${{ inputs.source_sha }}'):
@@ -224,6 +227,32 @@ def check_signature_identity(text: str) -> None:
                 '--certificate-oidc-issuer https://token.actions.githubusercontent.com "$image"')
     if expected not in text or '--certificate-identity-regexp' in text or '--insecure-ignore' in text:
         raise ValueError('signature must use the exact reusable signer identity and GitHub issuer')
+
+
+def check_receipt_handoff(files: dict[str, str], images: dict[str, str]) -> None:
+    workflow = files['verify-image-receipt.yml']
+    if (set(jobs(workflow)) != {'verify'}
+            or re.search(r'\bwrite\b|\bsecrets\.|login-action|image-gate\.py (scan|publish)|^\s+(if|continue-on-error):', workflow, re.M)):
+        raise ValueError('receipt verification must be read-only and unconditional')
+    for marker in ('uses: ./.github/workflows/verify-image-receipt.yml',
+                   'source_sha: ${{ inputs.source_sha }}',
+                   'root: ${{ needs.merge-scan.outputs.root }}',
+                   'receipt: ${{ needs.merge-scan.outputs.receipt }}'):
+        if marker not in images['verify-receipt']:
+            raise ValueError('missing receipt handoff: ' + marker)
+    publisher = images['publish']
+    for marker in ('EXPECTED_ROOT: ${{ needs.merge-scan.outputs.root }}',
+                   'EXPECTED_RECEIPT: ${{ needs.merge-scan.outputs.receipt }}'):
+        if marker not in publisher:
+            raise ValueError('publisher must bind both handoff digests')
+    for job in (jobs(workflow)['verify'], publisher):
+        checks = ('test "sha256:${receipt%% *}" = "$EXPECTED_RECEIPT"',
+                  '''test "$(jq -er '.root' "$reports/gate.json")" = "$EXPECTED_ROOT"''',
+                  'scripts/image-gate.py verify', '--kind "combined"')
+        steps = re.split(r'^      - ', job.split('uses: docker/login-action', 1)[0], flags=re.M)
+        if not any(all(check in step for check in checks) and not re.search(r'^\s*if:', step, re.M)
+                   for step in steps):
+            raise ValueError('receipt and OCI root must be verified before registry login')
 
 
 def check_tag_release(files: dict[str, str]) -> None:
