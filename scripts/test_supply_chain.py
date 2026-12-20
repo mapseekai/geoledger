@@ -7,12 +7,14 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tomllib
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -170,6 +172,47 @@ class GateTests(unittest.TestCase):
         self.scan()
         result = gate.verify(self.layout, self.output, SHA)
         self.assertEqual(set(result['platforms']), gate.DEFAULT_PLATFORMS)
+
+    @unittest.skipUnless(all(shutil.which(cmd) for cmd in ('bash', 'jq', 'sha256sum')), 'requires runner shell tools')
+    def test_read_only_and_prepublish_checks_bind_the_same_receipt(self):
+        value = report()
+        value['Results'].append({'Class': 'lang-pkgs', 'Type': 'node-pkg', 'Packages': [{'Name': 'next'}]})
+        receipt = self.scan(value)
+        receipt['kind'] = 'combined'
+        path = self.output / 'gate.json'
+        path.write_text(json.dumps(receipt))
+        checked = self.root / 'checked'
+        checked.mkdir()
+        self.layout.rename(checked / 'layout')
+        self.output.rename(checked / 'reports')
+        path = checked / 'reports/gate.json'
+        env = dict(os.environ, RUNNER_TEMP=str(self.root), SOURCE_SHA=SHA,
+                   EXPECTED_ROOT=receipt['root'], EXPECTED_RECEIPT=gate.digest_file(path))
+        for workflow, job in [('verify-image-receipt', 'verify'), ('secure-images', 'publish')]:
+            text = (ROOT / '.github/workflows' / (workflow + '.yml')).read_text()
+            steps = re.split(r'^      - ', policy.jobs(text)[job], flags=re.M)
+            step, = [s for s in steps if 'scripts/image-gate.py verify' in s]
+            script = textwrap.dedent(step.split('run: |\n')[1])
+
+            def check(**overrides):
+                return subprocess.run(['bash', '-eo', 'pipefail', '-c', script], cwd=ROOT,
+                                      env={**env, **overrides}, capture_output=True, text=True)
+
+            with self.subTest(workflow=workflow):
+                result = check()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                wrong = 'sha256:' + '0' * 64
+                for key in ('EXPECTED_ROOT', 'EXPECTED_RECEIPT'):
+                    self.assertNotEqual(check(**{key: wrong}).returncode, 0)
+                    self.assertNotEqual(check(**{key: ''}).returncode, 0)
+                self.assertNotEqual(check(SOURCE_SHA='b' * 40).returncode, 0)
+                original = path.read_bytes()
+                path.write_bytes(original + b'\n')
+                self.assertNotEqual(check().returncode, 0)
+                path.unlink()
+                self.assertNotEqual(check().returncode, 0)
+                path.write_bytes(original)
+
     def test_attestation_formats_and_masquerading_images(self):
         artifact = {'config': {}, 'config_media': 'application/vnd.oci.empty.v1+json',
                     'artifactType': 'application/vnd.docker.attestation.manifest.v1+json',
@@ -303,6 +346,21 @@ class PolicyTests(unittest.TestCase):
     def setUp(self):
         self.files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
     def test_current_graph(self): policy.check(self.files)
+    def test_receipt_verification_cannot_be_bypassed_or_publish(self):
+        for name, before, after in [
+            ('secure-images.yml', 'needs: [merge-scan, verify-receipt]', 'needs: merge-scan'),
+            ('secure-images.yml', 'EXPECTED_ROOT:', 'UNUSED:'),
+            ('secure-images.yml', 'receipt: ${{ needs.merge-scan.outputs.receipt }}', 'receipt: other'),
+            ('verify-image-receipt.yml', 'contents: read', 'contents: write'),
+            ('verify-image-receipt.yml', 'image-gate.py verify', 'image-gate.py publish'),
+            ('verify-image-receipt.yml', 'test "sha256:', 'echo "sha256:'),
+            ('verify-image-receipt.yml', '    steps:', '    if: false\n    steps:'),
+        ]:
+            with self.subTest(name=name, before=before):
+                files = self.files.copy()
+                files[name] = files[name].replace(before, after)
+                with self.assertRaises(ValueError):
+                    policy.check(files)
     def test_native_and_merge_gates_cannot_be_removed(self):
         changes = [('runner: ubuntu-24.04-arm', 'runner: ubuntu-24.04'),
                    ('needs: merge-scan', 'needs: build-scan'),

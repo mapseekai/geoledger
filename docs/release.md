@@ -8,6 +8,14 @@
 
 容器构建与运行基础镜像使用固定 digest；构建工具来源、SHA256 与版本由 `.security` 锁文件管理。AMD64 与 ARM64 分别在 `ubuntu-24.04`、`ubuntu-24.04-arm` 原生 runner 构建，不使用 QEMU 编译。每个架构的构建阶段与运行阶段分别扫描；合并时保留原始 image、SBOM 和 provenance blobs，再对完整双架构索引扫描并验收。Rust 扫描清单按包名和版本逐项覆盖服务的 `Cargo.lock`。构建阶段还要校验系统包、pnpm 及其内置的 `tar`、pnpm 原生依赖清单和 TypeScript 编译器。发布直接复制通过检查的 OCI blobs，核验 digest 后签名。Windows 原生依赖按校验和安装并运行真实存储启动测试。
 
+## 独立核验已有镜像凭据
+
+在 Actions 选择 [Verify existing image receipt](../.github/workflows/verify-image-receipt.yml)，选择与制品源码一致的分支或标签，填写原运行编号 `run_id`、双架构 OCI 索引摘要 `root` 和原始 `gate.json` 文件摘要 `receipt`。两个摘要都采用 `sha256:` 加 64 位小写十六进制，取自可信原运行中上传前记录的值。核对来源后再使用，不要从待验下载包中自行生成预期值。
+
+入口仅读取同仓库 `checked-oci-geoledger` 制品，校验索引、清单、配置、层、源码、双架构报告和既有策略。原制品保留一天，凭据有效期为创建后 24 小时。缺失、过期或摘要不符均会失败。单架构功能验收日志不能替代该制品。手动核验不会生成新报告、登录镜像仓库或触发发布。
+
+正式发布必须在本次运行中独立复核上传的制品，发布作业还会在登录前重新核对两份摘要和完整凭据。手动运行的成功记录不能替代发布门禁。
+
 ## 候选版本与发布配置
 
 当前候选版本为 `0.4.0-alpha.1`，Python 包使用等价版本 `0.4.0a1`。创建标签前执行 `python3 scripts/check-release-version.py --tag v0.4.0-alpha.1`，将通过检查的提交作为候选 SHA。
