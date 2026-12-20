@@ -364,6 +364,8 @@ class Workspace:
             decoded = json.loads(feature) if isinstance(feature, str) else feature
             if not isinstance(decoded, dict) or not isinstance(decoded.get("id"), str):
                 raise ValueError()
+        except RecursionError:
+            raise _invalid("GeoJSON Feature nesting is too deep") from None
         except (ValueError, TypeError):
             raise _invalid("GeoJSON Feature requires a string id") from None
         return self.save_batch([Edit(dataset, decoded["id"], feature)])

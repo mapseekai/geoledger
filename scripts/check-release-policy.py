@@ -87,7 +87,9 @@ def check(files: dict[str, str]) -> None:
             workflow = workflow.replace('      publish_images: true\n', '', 1)
         for line in workflow.splitlines():
             setting = line.partition('#')[0].strip()
-            if re.search(r'''\bpublish_images['"]?\s*:''', setting) and setting != 'publish_images: false':
+            if not re.search(r'''\bpublish_images['"]?\s*:''', setting):
+                continue
+            if not re.fullmatch(r'''(['"]?)publish_images\1\s*:\s+false''', setting):
                 raise ValueError(f'{filename}: only release image jobs may request publication')
     if set(images) != {'build-scan', 'merge-scan', 'verify-receipt', 'publish'}:
         raise ValueError('unexpected image workflow jobs')
