@@ -215,6 +215,12 @@ jobs:
           Expand-Archive -LiteralPath $archive -DestinationPath $tools
           (Join-Path $tools 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Lint production targets without test features
+        run: >-
+          cargo clippy --locked --workspace --lib --bins --no-default-features -- -D warnings
+          -D clippy::undocumented_unsafe_blocks -D clippy::dbg_macro -D clippy::todo
+          -D clippy::unimplemented -D clippy::panic -D clippy::unused_result_ok
+          -D clippy::mem_forget -D clippy::unreachable
       - run: cargo test --locked --workspace
       - run: cargo build --locked -p geoledger-server
       - name: Real Windows native spatial startup

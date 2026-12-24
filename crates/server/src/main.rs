@@ -400,6 +400,10 @@ async fn run(args: Args) -> Result<(), BoxError> {
     tokio::spawn(reload_loop(
         tls.clone(),
         Duration::from_secs(args.reload_interval_secs.max(1)),
+        #[cfg(unix)]
+        hangup_listener(tokio::signal::unix::signal(
+            tokio::signal::unix::SignalKind::hangup(),
+        )),
     ));
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter
@@ -538,9 +542,39 @@ fn fingerprint(path: &Path) -> Fingerprint {
     let meta = std::fs::metadata(path).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
+#[cfg(unix)]
+fn hangup_listener(
+    result: std::io::Result<tokio::signal::unix::Signal>,
+) -> Option<tokio::signal::unix::Signal> {
+    result
+        .inspect_err(|error| {
+            tracing::warn!(%error, "SIGHUP registration failed, forced reload unavailable");
+        })
+        .ok()
+}
+
+async fn wait_for_reload(
+    every: Duration,
+    #[cfg(unix)] hup: Option<&mut tokio::signal::unix::Signal>,
+) -> bool {
+    #[cfg(unix)]
+    if let Some(sig) = hup {
+        return tokio::select! {
+            _ = sig.recv() => true,
+            _ = tokio::time::sleep(every) => false,
+        };
+    }
+    tokio::time::sleep(every).await;
+    false
+}
+
 /// Reload changed TLS files on an interval and immediately on SIGHUP.
 /// A file that fails validation never replaces the active configuration.
-async fn reload_loop(tls: Option<Arc<Tls>>, every: Duration) {
+async fn reload_loop(
+    tls: Option<Arc<Tls>>,
+    every: Duration,
+    #[cfg(unix)] mut hup: Option<tokio::signal::unix::Signal>,
+) {
     let tls_paths: Vec<PathBuf> = tls
         .as_ref()
         .map(|t| {
@@ -556,22 +590,13 @@ async fn reload_loop(tls: Option<Arc<Tls>>, every: Duration) {
         })
         .unwrap_or_default();
     let mut tls_seen: Vec<Fingerprint> = tls_paths.iter().map(|p| fingerprint(p)).collect();
-    #[cfg(unix)]
-    let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()).ok();
     loop {
-        #[cfg(unix)]
-        let forced = match hup.as_mut() {
-            Some(sig) => tokio::select! {_=sig.recv()=>true,_=tokio::time::sleep(every)=>false},
-            None => {
-                tokio::time::sleep(every).await;
-                false
-            }
-        };
-        #[cfg(not(unix))]
-        let forced = {
-            tokio::time::sleep(every).await;
-            false
-        };
+        let forced = wait_for_reload(
+            every,
+            #[cfg(unix)]
+            hup.as_mut(),
+        )
+        .await;
         if let Some(tls) = &tls {
             let now: Vec<Fingerprint> = tls_paths.iter().map(|p| fingerprint(p)).collect();
             if forced || now != tls_seen {
@@ -586,6 +611,20 @@ async fn reload_loop(tls: Option<Arc<Tls>>, every: Duration) {
         }
     }
 }
+fn finish_file<T>(
+    path: &Path,
+    artifact: &'static str,
+    result: Result<T, BoxError>,
+) -> Result<T, BoxError> {
+    result.inspect_err(|_| {
+        if let Err(error) = std::fs::remove_file(path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(artifact, cleanup_error = %error, "failed to remove incomplete file");
+        }
+    })
+}
+
 fn create_private(path: &Path, data: &[u8]) -> Result<(), BoxError> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -595,18 +634,15 @@ fn create_private(path: &Path, data: &[u8]) -> Result<(), BoxError> {
         opts.mode(0o600);
     }
     let mut file = opts.open(path)?;
-    if let Err(error) = file.write_all(data).and_then(|()| file.sync_all()) {
-        let _ = std::fs::remove_file(path);
-        return Err(error.into());
-    }
+    let result = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file);
+    finish_file(path, "initial credentials", result.map_err(BoxError::from))?;
     #[cfg(unix)]
     if let Some(parent) = path.parent() {
         std::fs::File::open(parent)?.sync_all()?;
     }
     Ok(())
 }
-/// Write a unique, private recovery file before committing the random password.
-/// Only the database bootstrap winner retains its file; no existing path is overwritten.
 fn initialize_admin(
     app: &Application,
     dir: &Path,
@@ -620,13 +656,25 @@ fn initialize_admin(
         app.bootstrap_admin(username, password)?;
         return Ok(());
     }
+    bootstrap_with_recovery_file(dir, username, |password| {
+        app.bootstrap_admin(username, password)
+    })
+}
+
+/// Keep the private file after success or an uncertain commit. Only a confirmed
+/// bootstrap by another process makes this copy safe to remove.
+fn bootstrap_with_recovery_file(
+    dir: &Path,
+    username: &str,
+    bootstrap: impl FnOnce(&str) -> geoledger_engine::Result<bool>,
+) -> Result<(), BoxError> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(|_| "secure random unavailable")?;
     let password: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     let path = dir.join(format!("initial-admin-{}.json", uuid::Uuid::new_v4()));
     let data = serde_json::to_vec(&serde_json::json!({"username":username,"password":password}))?;
     create_private(&path, &data)?;
-    match app.bootstrap_admin(username, &password) {
+    match bootstrap(&password) {
         Ok(true) => {
             tracing::warn!(credentials = %path.display(), "initial administrator credentials created; change the password and remove this file")
         }
@@ -655,6 +703,162 @@ async fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn capture_warnings<T>(run: impl FnOnce() -> T) -> Result<(T, String), BoxError> {
+        let log = tempfile::NamedTempFile::new()?;
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(std::sync::Mutex::new(log.reopen()?))
+            .finish();
+        let result = tracing::subscriber::with_default(subscriber, run);
+        Ok((result, std::fs::read_to_string(log.path())?))
+    }
+
+    #[test]
+    fn cleanup_failure_reports_residue_without_replacing_write_error() -> Result<(), BoxError> {
+        let dir = tempfile::tempdir()?;
+        // A directory cannot be removed by remove_file, even as a privileged user.
+        let path = dir.path().join("private-credential-name");
+        std::fs::create_dir(&path)?;
+        let original = std::io::Error::new(std::io::ErrorKind::WriteZero, "private payload");
+        let (result, log) = capture_warnings(|| {
+            finish_file::<()>(&path, "initial credentials", Err(original.into()))
+        })?;
+        let error = result
+            .err()
+            .ok_or("write error lost")?
+            .downcast::<std::io::Error>()?;
+        assert_eq!(error.kind(), std::io::ErrorKind::WriteZero);
+        assert_eq!(error.to_string(), "private payload");
+        assert!(log.contains("WARN") && log.contains("initial credentials"));
+        assert!(log.contains("cleanup_error") && log.contains("incomplete file"));
+        assert!(!log.contains("private-credential-name") && !log.contains("private payload"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_export_removes_only_its_own_output() -> Result<(), BoxError> {
+        let dir = tempfile::tempdir()?;
+        let app = Application::new(Storage::Sqlite(dir.path().join("missing.sqlite3")));
+        let path = dir.path().join("export");
+        let error = data::export(app.clone(), path.clone())
+            .await
+            .err()
+            .ok_or("missing database exported")?
+            .downcast::<geoledger_engine::Error>()?;
+        assert_eq!(error.status, 404);
+        assert!(!path.try_exists()?);
+
+        std::fs::write(&path, b"existing")?;
+        assert!(data::export(app, path.clone()).await.is_err());
+        assert_eq!(std::fs::read(path)?, b"existing");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn failed_hangup_registration_warns_and_keeps_polling() -> Result<(), BoxError> {
+        let (mut hup, log) =
+            capture_warnings(|| hangup_listener(Err(std::io::Error::other("signal unavailable"))))?;
+        assert!(hup.is_none());
+        assert!(
+            log.contains("WARN") && log.contains("SIGHUP") && log.contains("signal unavailable")
+        );
+        assert!(log.contains("forced reload unavailable"));
+        let interval = Duration::from_millis(5);
+        let start = tokio::time::Instant::now();
+        let forced = tokio::time::timeout(
+            Duration::from_secs(2),
+            wait_for_reload(interval, hup.as_mut()),
+        )
+        .await?;
+        assert!(!forced);
+        assert!(start.elapsed() >= interval);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn polling_rotates_http_and_grpc_certificates_without_sighup() -> Result<(), BoxError> {
+        use geoledger_server::tls::spawn_acceptor;
+        use rustls::pki_types::ServerName;
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio_rustls::TlsConnector;
+
+        let dir = tempfile::tempdir()?;
+        let files = TlsFiles {
+            cert: dir.path().join("server.pem"),
+            key: dir.path().join("server.key"),
+            client_ca: None,
+        };
+        let old = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+        let new = rcgen::generate_simple_self_signed(vec![
+            "localhost".into(),
+            "rotated.example.test".into(),
+        ])?;
+        std::fs::write(&files.key, old.signing_key.serialize_pem())?;
+        std::fs::write(&files.cert, old.cert.pem())?;
+        let tls = Tls::load(files)?;
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(old.cert.der().clone())?;
+        roots.add(new.cert.der().clone())?;
+        let interval = Duration::from_millis(10);
+        let mut endpoints = Vec::new();
+        for (grpc, protocol) in [(false, b"http/1.1".as_slice()), (true, b"h2".as_slice())] {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let address = listener.local_addr()?;
+            let rx = spawn_acceptor(listener, tls.clone(), grpc);
+            let mut client = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()?
+            .with_root_certificates(roots.clone())
+            .with_no_client_auth();
+            client.alpn_protocols = vec![protocol.to_vec()];
+            // Each handshake must present the certificate currently served.
+            client.resumption = rustls::client::Resumption::disabled();
+            endpoints.push((address, rx, protocol, TlsConnector::from(Arc::new(client))));
+        }
+
+        let watch = reload_loop(
+            Some(tls.clone()),
+            interval,
+            hangup_listener(Err(std::io::Error::other("signal unavailable"))),
+        );
+        let rotate = async {
+            for expected in [old.cert.der(), new.cert.der()] {
+                if expected == new.cert.der() {
+                    std::fs::write(&tls.files().key, new.signing_key.serialize_pem())?;
+                    std::fs::write(&tls.files().cert, new.cert.pem())?;
+                }
+                for (address, rx, protocol, connector) in &mut endpoints {
+                    loop {
+                        let tcp = TcpStream::connect(*address).await?;
+                        let stream = connector
+                            .connect(ServerName::try_from("localhost")?, tcp)
+                            .await?;
+                        let _accepted = rx.recv().await.ok_or("acceptor stopped")?;
+                        let session = stream.get_ref().1;
+                        assert_eq!(session.alpn_protocol(), Some(*protocol));
+                        if session.peer_certificates().and_then(|chain| chain.first())
+                            == Some(expected)
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(interval).await;
+                    }
+                }
+            }
+            Ok::<(), BoxError>(())
+        };
+        tokio::select! {
+            biased;
+            () = watch => Err("reload loop stopped".into()),
+            result = tokio::time::timeout(Duration::from_secs(5), rotate) => result?,
+        }
+    }
 
     #[test]
     fn rate_limit_config_distinguishes_disabled_from_invalid() -> Result<(), BoxError> {
@@ -719,11 +923,8 @@ mod tests {
         }));
         Ok(())
     }
-    #[test]
-    fn failed_bootstrap_retains_private_recovery_file() -> Result<(), BoxError> {
-        let (dir, app) = fixture()?;
-        assert!(initialize_admin(&app, dir.path(), "invalid username", None).is_err());
-        let files: Vec<_> = std::fs::read_dir(dir.path())?
+    fn recovery_files(dir: &Path) -> std::io::Result<Vec<std::fs::DirEntry>> {
+        Ok(std::fs::read_dir(dir)?
             .collect::<std::io::Result<Vec<_>>>()?
             .into_iter()
             .filter(|entry| {
@@ -732,7 +933,14 @@ mod tests {
                     .to_string_lossy()
                     .starts_with("initial-admin-")
             })
-            .collect();
+            .collect())
+    }
+
+    #[test]
+    fn failed_bootstrap_retains_private_recovery_file() -> Result<(), BoxError> {
+        let (dir, app) = fixture()?;
+        assert!(initialize_admin(&app, dir.path(), "invalid username", None).is_err());
+        let files = recovery_files(dir.path())?;
         assert_eq!(files.len(), 1);
         #[cfg(unix)]
         {
@@ -743,6 +951,37 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn lost_bootstrap_acknowledgement_preserves_usable_credentials() -> Result<(), BoxError> {
+        let (dir, app) = fixture()?;
+        let lost = geoledger_engine::Error::new(503, "bootstrap acknowledgement lost");
+        let request_id = lost.request_id().ok_or("missing request id")?.to_owned();
+        let result = bootstrap_with_recovery_file(dir.path(), "admin", |password| {
+            assert!(app.bootstrap_admin("admin", password)?);
+            Err(lost)
+        });
+        let error = result
+            .err()
+            .ok_or("lost acknowledgement reported as success")?
+            .downcast::<geoledger_engine::Error>()?;
+        assert_eq!(error.request_id(), Some(request_id.as_str()));
+        drop(app);
+
+        let restarted = Application::new(Storage::Sqlite(dir.path().join("db.sqlite3")));
+        restarted.initialize()?;
+        assert!(!restarted.bootstrap_needed()?);
+        initialize_admin(&restarted, dir.path(), "admin", None)?;
+        let files = recovery_files(dir.path())?;
+        assert_eq!(files.len(), 1);
+        let credentials = serde_json::from_slice(&std::fs::read(files[0].path())?)?;
+        assert!(
+            restarted
+                .auth_operation(None, "login_password", credentials)
+                .is_ok()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn concurrent_random_bootstrap_keeps_exactly_one_private_file() -> Result<(), BoxError> {
         let (dir, app) = fixture()?;
         std::thread::scope(|scope| -> Result<(), BoxError> {
@@ -752,15 +991,7 @@ mod tests {
             second.join().map_err(|_| "thread panic")??;
             Ok(())
         })?;
-        let files: Vec<_> = std::fs::read_dir(dir.path())?
-            .filter_map(|entry| entry.ok())
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("initial-admin-")
-            })
-            .collect();
+        let files = recovery_files(dir.path())?;
         assert_eq!(files.len(), 1);
         #[cfg(unix)]
         {
