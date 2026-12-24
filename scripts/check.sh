@@ -15,6 +15,11 @@ python3 -m unittest discover -s scripts -p 'test_benchmark*.py'
 bash -n scripts/backup-drill.sh
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
+# Check production code without dev-dependency features or test-only panic sites.
+cargo clippy --locked --workspace --lib --bins --no-default-features -- -D warnings \
+  -D clippy::undocumented_unsafe_blocks -D clippy::dbg_macro -D clippy::todo \
+  -D clippy::unimplemented -D clippy::panic -D clippy::unused_result_ok \
+  -D clippy::mem_forget -D clippy::unreachable
 # Verify the default downstream API separately from test-support feature unification.
 cargo test --locked -p geoledger-engine --test public_api
 # Exercise the engine without features enabled only by the Rust SDK.

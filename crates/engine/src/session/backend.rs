@@ -94,23 +94,7 @@ impl StorageMaintenance for SqlStorage {
             .to_str()
             .ok_or_else(|| Error::new(400, "backup path must be valid UTF-8"))?
             .to_owned();
-        // Reserve the target as a new private file (VACUUM INTO accepts an empty
-        // file), so a backup is never readable by others and never overwrites.
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options.open(target).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                Error::new(409, "backup target already exists")
-            } else {
-                Error::new(500, "cannot create backup file").caused_by(e)
-            }
-        })?;
-        let result = (|| {
+        with_backup_target(target, || {
             let mut c = Client::open(&self.storage, &self.pool, timeout)?;
             let exists = c
                 .query_opt(
@@ -125,11 +109,82 @@ impl StorageMaintenance for SqlStorage {
             c.execute("VACUUM INTO $1", &[&target_text])?;
             drop(c);
             verify_sqlite_file(target, timeout)
-        })();
-        if result.is_err() {
-            // Never leave a file that looks like a usable backup.
-            let _ = std::fs::remove_file(target);
+        })
+    }
+}
+
+fn with_backup_target(target: &std::path::Path, write: impl FnOnce() -> Result<()>) -> Result<()> {
+    // Reserve the target as a new private file (VACUUM INTO accepts an empty
+    // file), so a backup is never readable by others and never overwrites.
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(target).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            Error::new(409, "backup target already exists")
+        } else {
+            Error::new(500, "cannot create backup file").caused_by(e)
         }
-        result
+    })?;
+    write().inspect_err(|original| {
+        if let Err(error) = std::fs::remove_file(target)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                request_id = original.request_id(),
+                cleanup_error = %error,
+                "failed to remove incomplete SQLite backup"
+            );
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_and_cleanup_failure_preserves_error_and_warns()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("private-backup-name");
+        let log = tempfile::NamedTempFile::new()?;
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::WARN)
+            .with_writer(std::sync::Mutex::new(log.reopen()?))
+            .finish();
+        let original = Error::new(504, "private backup failure")
+            .caused_by(std::io::Error::other("private cause"));
+        let request_id = original
+            .request_id()
+            .ok_or("missing request id")?
+            .to_owned();
+        let result = tracing::subscriber::with_default(subscriber, || {
+            with_backup_target(&target, || {
+                assert!(target.is_file());
+                // Substitute a directory so remove_file fails on Unix and Windows.
+                std::fs::remove_file(&target)
+                    .map_err(|e| Error::new(500, "fixture removal").caused_by(e))?;
+                std::fs::create_dir(&target)
+                    .map_err(|e| Error::new(500, "fixture directory").caused_by(e))?;
+                Err(original)
+            })
+        });
+        let error = result.err().ok_or("backup unexpectedly succeeded")?;
+        assert_eq!(error.status, 504);
+        assert_eq!(error.request_id(), Some(request_id.as_str()));
+        assert_eq!(error.diagnostic().as_deref(), Some("private cause"));
+        assert!(target.is_dir());
+        let warning = std::fs::read_to_string(log.path())?;
+        assert!(warning.contains("WARN") && warning.contains("incomplete SQLite backup"));
+        assert!(warning.contains("cleanup_error") && warning.contains(&request_id));
+        assert!(!warning.contains("private"));
+        Ok(())
     }
 }

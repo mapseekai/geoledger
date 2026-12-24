@@ -57,11 +57,7 @@ pub(crate) async fn export(app: Application, output: PathBuf) -> Result<(), BoxE
                 file.sync_all()?;
                 Ok(s)
             });
-        if result.is_err() {
-            // Never leave a partial export that looks complete.
-            let _ = std::fs::remove_file(&output);
-        }
-        result
+        super::finish_file(&output, "export", result)
     })
     .await??;
     print(&summary, to_stdout)
