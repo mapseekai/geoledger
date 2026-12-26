@@ -178,6 +178,64 @@ test("fractional decimals can round to a safe integer", () => {
   assert.throws(() => parseJson("9007199254740991.9"));
 });
 
+test("single string save preserves the checked bytes and rejects malformed batch input before RPC", async (t) => {
+  const wire = require("../dist/_internal/geoledger/v1/geoledger");
+  const requests = [];
+  t.mock.method(wire.GeoLedgerClient.prototype, "save", (request, callback) => {
+    requests.push(request);
+    callback(null, { version: "5", changes: "1", warnings: [] });
+  });
+  t.mock.method(wire.GeoLedgerClient.prototype, "saveStream", (callback) => {
+    const buffers = [];
+    return {
+      write(chunk) { buffers.push(chunk.data); return true; },
+      end() {
+        requests.push(wire.SaveRequest.decode(Buffer.concat(buffers)));
+        callback(null, { version: "6", changes: "1", warnings: [] });
+      },
+    };
+  });
+  const client = new Client("http://127.0.0.1:7882", "glk_" + "a".repeat(64));
+  t.after(() => client.close());
+  const workspace = new Workspace(client, "p", {id:"w",version:4n,baseRevision:1n,status:"open"});
+  const raw = ' { "type":"Feature","id":"one","properties":{"exact":18446744073709551615},"geometry":null } ';
+  for (const text of [raw, " ".repeat(72000) + raw]) {
+    await workspace.save("d", text);
+    assert.equal(requests.at(-1).edits[0].feature.geojson, text);
+  }
+  await assert.rejects(workspace.save("d", "{"), /invalid GeoJSON/);
+  await assert.rejects(workspace.saveBatch([{ dataset:"d",featureId:"one",feature:"{" }]), /invalid GeoJSON/);
+  assert.equal(requests.length, 2);
+  assert.equal(workspace.info.version, 6n);
+});
+
+test("invalid unary and streaming save replies cannot move the local version", async (t) => {
+  const wire = require("../dist/_internal/geoledger/v1/geoledger");
+  let reply;
+  t.mock.method(wire.GeoLedgerClient.prototype, "save", (_request, cb) => cb(null, reply));
+  t.mock.method(wire.GeoLedgerClient.prototype, "saveStream", (cb) => ({
+    write: () => true, end: () => cb(null, reply),
+  }));
+  const client = new Client("http://127.0.0.1:7882", "glk_" + "a".repeat(64));
+  t.after(() => client.close());
+  for (const padding of [0, 72000]) {
+    const w = new Workspace(client, "p", { id: "w", version: 4n, baseRevision: 1n, status: "open" });
+    const raw = " ".repeat(padding) + '{"type":"Feature","id":"one","properties":{},"geometry":null}';
+    for (reply of [
+      wire.SaveReply.decode(new Uint8Array()),
+      { version: "4", changes: "1", warnings: [] },
+      { version: "6", changes: "1", warnings: [] },
+      { version: "5", changes: "-1", warnings: [] },
+    ]) {
+      await assert.rejects(w.save("d", raw), (e) => e.code === "invalid_response" && e.uncertain);
+      assert.equal(w.info.version, 4n);
+    }
+    reply = { version: "5", changes: "1", warnings: [] };
+    await w.save("d", raw);
+    assert.equal(w.info.version, 5n);
+  }
+});
+
 test("missing feature rejects locally and explicit deletion is supported", async () => {
   const client = new Client("http://127.0.0.1:7882", "glk_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
   try {

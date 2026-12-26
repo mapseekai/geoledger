@@ -132,7 +132,10 @@ export function stringifyJson(value: unknown): string {
   if (encoded === undefined) throw invalid("JSON value required");
   return encoded;
 }
-function edits(items: readonly model.Edit[]): wire.Edit[] {
+// Workspace.save needs the ID before sending. Only its exact parsed string can
+// skip a second parse. Direct batch edits still go through the full validator.
+const checkedGeoJson = Symbol("checkedGeoJson");
+function edits(items: readonly (model.Edit & { [checkedGeoJson]?: string })[]): wire.Edit[] {
   return items.map((e) => {
     if (!Object.hasOwn(e, "feature") || e.feature === undefined)
       throw invalid("edit requires an explicit feature; use null for deletion");
@@ -140,10 +143,12 @@ function edits(items: readonly model.Edit[]): wire.Edit[] {
     if (e.feature !== null) {
       const geojson =
         typeof e.feature === "string" ? e.feature : stringifyJson(e.feature);
-      try {
-        model.parseJson(geojson);
-      } catch {
-        throw invalid("invalid GeoJSON");
+      if (e[checkedGeoJson] !== geojson) {
+        try {
+          model.parseJson(geojson);
+        } catch {
+          throw invalid("invalid GeoJSON");
+        }
       }
       feature = { geojson };
     }
@@ -646,7 +651,13 @@ export class Client {
         }
         stream.end();
       })().catch(() => stream.cancel());
-    }, convert.decodeSaveResult);
+    }, (reply) => {
+      const result = convert.decodeSaveResult(reply);
+      if (result.version !== version + 1n || result.version > 9223372036854775807n || result.changes < 0n) {
+        throw new Error("invalid save response; refresh the workspace before retrying");
+      }
+      return result;
+    });
   }
 
   diff(
@@ -835,7 +846,10 @@ export class Workspace {
       typeof parsed.id !== "string"
     )
       throw invalid("GeoJSON Feature requires a string id");
-    return this.saveBatch([{ dataset, featureId: parsed.id, feature }]);
+    const edit = { dataset, featureId: parsed.id, feature,
+      ...(typeof feature === "string" ? { [checkedGeoJson]: feature } : {}),
+    };
+    return this.saveBatch([edit]);
   }
   delete(dataset: string, featureId: string): Promise<model.SaveResult> {
     return this.saveBatch([{ dataset, featureId, feature: null }]);

@@ -46,7 +46,7 @@ Run the shell commands below from the repository root.
 | Repository checks | Python 3.11+, Bash, rustfmt, and Clippy. Browser verification uses Python Playwright and Chromium/Chrome with a working sandbox. |
 | Containers | Docker, Docker Compose, and OpenSSL to generate the session secret. |
 
-See [Getting Started](docs/getting-started.md#环境准备) for Linux, macOS, and Windows setup. Rust dependencies use `Cargo.lock`; the web app and TypeScript SDK each have a `package-lock.json`. Install with `cargo --locked` and `npm ci`, respectively.
+See [Getting Started](docs/getting-started.md#环境准备) for Linux, macOS, and Windows setup. Run `cargo build --locked --bins` at the repository root to build the server and CLI using `Cargo.lock`. Run `npm ci` in each of the web app and TypeScript SDK directories to install dependencies from its `package-lock.json`.
 
 ## Configuration
 

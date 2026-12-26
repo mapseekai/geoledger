@@ -16,7 +16,7 @@ import tomllib
 import tempfile
 import textwrap
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -790,6 +790,14 @@ class ReleaseInventoryTests(unittest.TestCase):
 
 
 class ReleaseCompletionTests(unittest.TestCase):
+    def test_go_consumer_must_use_the_exact_published_module(self):
+        files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
+        for step in ('GOWORK=off', 'go get "$module@v$VERSION"', 'go build -mod=readonly -o go-smoke .'):
+            broken = dict(files)
+            broken['release.yml'] = files['release.yml'].replace(step, 'echo skipped')
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                policy.check(broken)
+
     def test_incomplete_deliverables_block_public_release(self):
         files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
         for old,new in [('needs: [verify, github-release, sdks]', 'needs: [verify, github-release]'), ('release-resume.py release', 'echo release'), ('needs: [verify, quality, credentials]', 'needs: [verify, quality]')]:
@@ -798,6 +806,28 @@ class ReleaseCompletionTests(unittest.TestCase):
 
 
 class ProductionRoleTests(unittest.TestCase):
+    def test_restore_must_rebuild_data_even_when_pg_restore_exits_zero(self):
+        drill = load("restore_drill", "test-postgis-release.py")
+        with tempfile.TemporaryDirectory() as directory:
+            dump = Path(directory) / "backup.dump"
+            dump.write_bytes(b"fixture")
+            sql = Mock(side_effect=["", "", "t", "f"])
+            with patch.object(drill.subprocess, "run") as restore:
+                with self.assertRaisesRegex(RuntimeError, "did not recover"):
+                    drill.restore_database("test", dump, sql)
+                self.assertEqual(sql.call_args_list[0].args, ("DROP DATABASE geoledger_test", "postgres"))
+                self.assertEqual(sql.call_args_list[1].args, ("CREATE DATABASE geoledger_test TEMPLATE template0", "postgres"))
+                self.assertEqual(restore.call_count, 1)
+
+    def test_optimized_restore_cannot_write_a_success_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "drill"
+            result = subprocess.run([sys.executable, "-O", str(ROOT / "scripts/test-postgis-release.py"),
+                                     "--output", str(output)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires Python assertions", result.stderr)
+            self.assertFalse(output.exists())
+
     def test_database_tls_and_restore_acceptance_cannot_be_skipped(self):
         files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
         for before, after in [('python3 scripts/test-postgis-release.py', 'echo skipped'),

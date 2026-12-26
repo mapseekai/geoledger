@@ -145,6 +145,7 @@ impl Application {
             policy: Default::default(),
         }
     }
+    #[must_use]
     pub fn with_policy(mut self, policy: Policy) -> Self {
         self.policy = std::sync::Arc::new(policy);
         self
@@ -178,15 +179,18 @@ impl Application {
         session::verify_sqlite_file(path, timeout)
     }
     /// Share a dynamically growing response reservation with the calling transport.
+    #[must_use]
     pub fn with_response_reservation(mut self, reservation: ResponseReservation) -> Self {
         self.response_reservation = Some(reservation);
         self
     }
     /// Bound individual database result batches and assembled response JSON.
+    #[must_use]
     pub fn with_response_limit(mut self, bytes: usize) -> Self {
         self.response_limit = bytes.max(1);
         self
     }
+    #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self

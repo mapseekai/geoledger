@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"unicode/utf8"
 
 	pb "github.com/mapseekai/geoledger/sdk/go/internal/geoledgerv1"
 )
@@ -70,7 +71,23 @@ func (w *Workspace) Refresh(ctx context.Context) (WorkspaceInfo, error) {
 
 // Save upserts a complete GeoJSON Feature with a nonempty string id. The
 // supplied Feature replaces the previous feature in full in the draft.
+// Custom types and marshalers must preserve the original ID in their JSON.
 func (w *Workspace) Save(ctx context.Context, dataset string, feature any) (SaveResult, error) {
+	// encoding/json silently replaces invalid UTF-8 with U+FFFD.
+	var id string
+	switch f := feature.(type) {
+	case Feature:
+		id = f.ID
+	case *Feature:
+		if f != nil {
+			id = f.ID
+		}
+	case map[string]any:
+		id, _ = f["id"].(string)
+	}
+	if !utf8.ValidString(id) {
+		return SaveResult{}, invalid("GeoJSON Feature id must be valid UTF-8")
+	}
 	raw, err := json.Marshal(feature)
 	if err != nil {
 		return SaveResult{}, invalid("invalid GeoJSON")

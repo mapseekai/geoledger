@@ -292,6 +292,12 @@ def self_test_source_crud():
         assert compact(first) == original
 
 
+def historical_fixture(project, dataset, count, baseline, head):
+    if not 0 < baseline < head:
+        raise ValueError("history reads require a revision older than HEAD")
+    return {"project": project, "dataset": dataset, "features": count, "revision": baseline}
+
+
 def check_results(result, count):
     if result["client"]["exit_code"] != 0:
         return
@@ -451,8 +457,8 @@ def main():
                                      load_env, server, output, "soak", args.load_seconds + 180, args.rss_limit_mib)
         if args.k6 and result["client"]["exit_code"] == 0:
             read_fixture = output / "read-fixture.json"
-            read_fixture.write_text(json.dumps({"project": project, "dataset": dataset, "features": count,
-                                                "revision": call("get_project", {"project": project})["head"]}))
+            head = call("get_project", {"project": project})["head"]
+            read_fixture.write_text(json.dumps(historical_fixture(project, dataset, count, revision, head)))
             read_env = dict(env, GL_BASE_URL=base, GL_API_KEY=token, GL_BENCH_REPORT=str(read_fixture),
                             GL_LOAD_RATE="50", GL_LOAD_DURATION="30s")
             with (output / "reads.log").open("w") as read_log:

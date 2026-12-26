@@ -22,6 +22,9 @@ use std::{
 };
 
 use tokio::sync::Semaphore;
+
+const PASSWORD_SLOTS: usize = 4;
+
 fn bad() -> Error {
     Error::new(400, "invalid request")
 }
@@ -118,7 +121,7 @@ impl Service {
         };
         Self {
             app,
-            password_capacity: Arc::new(Semaphore::new(4)),
+            password_capacity: Arc::new(Semaphore::new(PASSWORD_SLOTS)),
             auth_limiter: Arc::new(limits::Limiter::new(Rate {
                 per_second: 0.2,
                 burst: 10.0,
@@ -148,6 +151,17 @@ impl Service {
     }
     pub fn is_draining(&self) -> bool {
         self.draining.load(Ordering::SeqCst)
+    }
+    /// After stopping all listeners, wait for admitted work, including detached
+    /// blocking jobs. The caller supplies the shutdown deadline.
+    pub async fn wait_for_idle(&self) {
+        // Permits are held from admission through queueing and final accounting.
+        // Observing both pools also works for capacities larger than u32::MAX.
+        while self.capacity.available_permits() != self.limits.max_concurrency
+            || self.password_capacity.available_permits() != PASSWORD_SLOTS
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
     }
     /// Rate-limit, authenticate and reserve an execution slot for one call.
     async fn admit(
@@ -504,6 +518,20 @@ mod tests {
                 })
                 .await;
                 let held = service.capacity.available_permits();
+                // A scrape uses a separate permit but the same absolute request budget.
+                let scrape = router(service.clone());
+                let mut scrape = Box::pin(tower::ServiceExt::oneshot(
+                    scrape,
+                    axum::http::Request::builder()
+                        .uri("/metrics")
+                        .header("authorization", format!("Bearer glk_{}", "a".repeat(64)))
+                        .body(axum::body::Body::empty())?,
+                ));
+                assert!(
+                    std::future::poll_fn(|cx| Poll::Ready(scrape.as_mut().poll(cx).is_pending()))
+                        .await
+                );
+                assert_eq!(service.password_capacity.available_permits(), 3);
                 tokio::time::sleep(Duration::from_millis(1100)).await;
                 release.send(())?;
                 worker.await??;
@@ -511,6 +539,8 @@ mod tests {
                 assert_eq!(held, 0);
                 let error = admission.await.err().ok_or("expected expired admission")?;
                 assert_eq!(error.status, 504);
+                assert_eq!(scrape.await?.status(), 504);
+                assert_eq!(service.password_capacity.available_permits(), 4);
                 assert_eq!(
                     storage.0.load(Ordering::SeqCst),
                     0,

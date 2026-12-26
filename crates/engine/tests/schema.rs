@@ -451,6 +451,10 @@ fn postgis_schema_purge_preserves_cross_dataset_drafts_history_and_receipts() {
                 call("schema", json!({"dataset":survivor,"revision":1}))["fields"],
                 schema["fields"]
             );
+            for op in ["diff", "workspace_summary"] {
+                let snapshot = call(op, json!({"workspace":workspace}));
+                assert_eq!(snapshot["schema_changes"], commit["schema_changes"]);
+            }
             assert_eq!(call("publish", request), receipt);
         } else {
             assert_eq!(

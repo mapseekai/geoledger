@@ -150,13 +150,14 @@ async fn unconsumed_http_response_holds_and_releases_its_budget() -> TestResult 
 async fn cancelled_waiter_does_not_hide_running_or_completed_operation() -> TestResult {
     let dir = common::tempdir()?;
     let path = dir.path().join("state.db");
-    let router = geoledger_server::router(service(
+    let service = service(
         &path,
         Limits {
             max_concurrency: 1,
             ..Limits::default()
         },
-    )?);
+    )?;
+    let router = geoledger_server::router(service.clone());
     let control = rusqlite::Connection::open(&path)?;
     control.execute_batch("BEGIN IMMEDIATE")?;
     let r = router.clone();
@@ -183,7 +184,13 @@ async fn cancelled_waiter_does_not_hide_running_or_completed_operation() -> Test
             .await?
             .contains("geoledger_in_flight_requests 1\n")
     );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), service.wait_for_idle())
+            .await
+            .is_err()
+    );
     control.execute_batch("ROLLBACK")?;
+    tokio::time::timeout(Duration::from_secs(3), service.wait_for_idle()).await?;
     tokio::time::timeout(Duration::from_secs(3),async {
         loop {
             let text = metrics(&router).await?;

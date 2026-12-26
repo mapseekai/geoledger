@@ -19,6 +19,7 @@ import {
   publication,
   readPublication,
   releasePublication,
+  reviewedVersion,
 } from "@/lib/publication";
 import {
   ArrowRight,
@@ -60,6 +61,7 @@ type Preflight = {
   head?: string;
   summary?: ChangeSummary;
   conflicts?: number;
+  reviewed?: string;
   hasDraftRows?: boolean;
 };
 
@@ -94,8 +96,8 @@ export function PublishDialog({
     !pending ||
     (pending.project === project && pending.workspace === workspace);
 
-  // Best-effort context: a retry of a recorded publication never waits on it.
-  const preflight = useCallback(async () => {
+  // Pending publications retry the recorded intent independently of this check.
+  const preflight = useCallback(async (): Promise<Preflight> => {
     setChecking(true);
     const settle = <T,>(promise: Promise<T>) => promise.catch(() => undefined);
     const [ws, proj, summary] = await Promise.all([
@@ -129,7 +131,8 @@ export function PublishDialog({
               : undefined,
           ])
         : [undefined, undefined];
-    setInfo({
+    return {
+      reviewed: reviewedVersion(ws, summary?.version, conflicts?.version),
       workspace: ws,
       head: conflicts?.head ?? proj?.head,
       summary,
@@ -140,12 +143,25 @@ export function PublishDialog({
         diff.version === summary.version
           ? diff.changes.length > 0
           : undefined,
-    });
-    setChecking(false);
+    };
   }, [project, workspace]);
   useEffect(() => {
-    void preflight().catch(() => setChecking(false));
+    let active = true;
+    const finish = (review?: Preflight) => {
+      if (active) {
+        setInfo(review);
+        setChecking(false);
+      }
+    };
+    void preflight().then(finish, () => finish());
+    return () => {
+      active = false;
+    };
   }, [preflight, recheck]);
+  const refresh = () => {
+    setChecking(true);
+    setRecheck((n) => n + 1);
+  };
 
   const total = info?.summary?.total;
   const zeroSummary = isEmptySummary(info?.summary);
@@ -154,7 +170,9 @@ export function PublishDialog({
   const featureChanges =
     hasFeatureChanges(total) || info?.hasDraftRows === true;
   const conflicts = info?.conflicts ?? 0;
-  const blocked = !pending && (conflicts > 0 || empty || needsDraftCheck);
+  const reviewed = checking ? undefined : info?.reviewed;
+  const blocked =
+    !pending && (!reviewed || conflicts > 0 || empty || needsDraftCheck);
   const base = info?.workspace?.baseRevision;
   const head = info?.head;
   const target = head !== undefined ? `r${BigInt(head) + 1n}` : undefined;
@@ -164,7 +182,11 @@ export function PublishDialog({
   const submit = () =>
     void task.run(async () => {
       const intent =
-        pending ?? publication(project, workspace, version, message.trim());
+        pending ??
+        (reviewed
+          ? publication(project, workspace, reviewed, message.trim())
+          : undefined);
+      if (!intent) return;
       // Persist before sending: an interrupted response can only retry this immutable request.
       sessionStorage.setItem("gl.publication", JSON.stringify(intent));
       setPending(intent);
@@ -190,8 +212,7 @@ export function PublishDialog({
           sessionStorage.removeItem("gl.publication");
           setPending(undefined);
         }
-        if (error instanceof ApiError && error.status === 409)
-          setRecheck((n) => n + 1);
+        if (error instanceof ApiError && error.status === 409) refresh();
         throw error;
       }
     });
@@ -351,10 +372,10 @@ export function PublishDialog({
           {empty && !pending && (
             <Notice tone="muted">没有待发布的要素或字段变更</Notice>
           )}
-          {needsDraftCheck && !pending && !checking && (
+          {(needsDraftCheck || !reviewed) && !pending && !checking && (
             <ErrorBox
-              message="无法确认工作区变更，请重试检查。"
-              retry={() => setRecheck((n) => n + 1)}
+              message="无法确认工作区变更或版本已变化，请重新检查。"
+              retry={refresh}
             />
           )}
           {info?.summary && info.summary.datasets.length > 0 && (
@@ -450,11 +471,11 @@ export function PublishDialog({
           mode="resolve"
           close={() => {
             setResolving(false);
-            setRecheck((n) => n + 1);
+            refresh();
           }}
           complete={() => {
             setResolving(false);
-            setRecheck((n) => n + 1);
+            refresh();
           }}
         />
       )}

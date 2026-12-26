@@ -66,17 +66,16 @@ export function previewShapes(
     minY = Math.min(minY, y);
     maxY = Math.max(maxY, y);
   }
-  // Equirectangular with latitude correction keeps small areas undistorted.
-  const k = Math.cos((((minY + maxY) / 2) * Math.PI) / 180) || 1;
-  const spanX = Math.max((maxX - minX) * k, 1e-9),
-    spanY = Math.max(maxY - minY, 1e-9);
+  // Change and conflict snapshots have no CRS. Fit both axes in source units.
+  const spanX = maxX - minX,
+    spanY = maxY - minY;
   const innerW = size.width - size.padding * 2,
     innerH = size.height - size.padding * 2;
-  const scale = Math.min(innerW / spanX, innerH / spanY);
+  const scale = spanX || spanY ? Math.min(innerW / spanX, innerH / spanY) : 1;
   const offsetX = size.padding + (innerW - spanX * scale) / 2,
     offsetY = size.padding + (innerH - spanY * scale) / 2;
   const project = ([x, y]: Position): Position => [
-    +(offsetX + (x - minX) * k * scale).toFixed(2),
+    +(offsetX + (x - minX) * scale).toFixed(2),
     +(offsetY + (maxY - y) * scale).toFixed(2),
   ];
   return all.map((list) =>

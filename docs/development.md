@@ -113,6 +113,8 @@ SDK 示例与测试会写入新的测试项目，请使用专用测试服务。C
 ```sh
 cargo test --locked -p geoledger-engine --test capacity -- --ignored --nocapture
 GL_CONFORMANCE_BACKEND=postgis cargo test --locked -p geoledger-engine --test capacity -- --ignored --nocapture
+# 仅在明确启用百万行 PostGIS 纳管测试时执行，使用独立的 geoledger_test。
+cargo test --locked -p geoledger-engine --test postgis_table -- --ignored --exact million_row_enrollment_keeps_only_source_rows --nocapture
 ```
 
 SQLite 用例使用临时目录并自动清理；PostGIS 用例使用 `GL_TEST_DATABASE_URL` 指定的隔离 `geoledger_test` 数据库。准备数 GB 可用空间。用例通过 SQL 播种建立数据集，操作耗时从播种完成后开始测量；公共接口导入、复杂几何和长期运行按目标业务模型单独验收。

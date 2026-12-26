@@ -1,5 +1,15 @@
 use super::*;
 
+// PostGIS emits keys in a different order from a draft. Compare the same
+// representation for a point lookup and for each batched merge version.
+pub(super) fn normalize_source_geometry(mut row: Row) -> Result<Row> {
+    if let Cell::Text(raw) = &row.0[1] {
+        let geometry = crate::codec::stored(raw)?;
+        row.0[1] = crate::geometry::normalize(&geometry)?.map_or(Cell::Null, Cell::Text);
+    }
+    Ok(row)
+}
+
 impl FeatureRepository for SqlTransaction {
     fn feature_page(&mut self, r: &crate::repository::FeatureQuery) -> Result<Vec<Row>> {
         self.feature_rows(r, true)
@@ -52,7 +62,7 @@ impl SqlTransaction {
         let geom = super::tables::quote(&source.table.geometry_column);
         let start: i64 = metadata.get(6usize)?;
         let properties = super::tables::source_properties("$5", "$6");
-        self.query_opt(&format!("SELECT {properties}::text,ST_AsGeoJSON(t.{geom},17,0) FROM {table} t LEFT JOIN gl_source_versions v ON v.project=$1 AND v.dataset=$2 AND v.feature_id=t.{id}::text COLLATE \"C\" WHERE t.{id}=(jsonb_populate_record(NULL::{table},jsonb_build_object($5::text,$3::text))).{id} AND coalesce(v.valid_from,$7::bigint)<=$4"), &[&project,&dataset,&key,&revision,&source.table.id_column,&source.table.geometry_column,&start])
+        self.query_opt(&format!("SELECT {properties}::text,ST_AsGeoJSON(t.{geom},17,0) FROM {table} t LEFT JOIN gl_source_versions v ON v.project=$1 AND v.dataset=$2 AND v.feature_id=t.{id}::text COLLATE \"C\" WHERE t.{id}=(jsonb_populate_record(NULL::{table},jsonb_build_object($5::text,$3::text))).{id} AND coalesce(v.valid_from,$7::bigint)<=$4"), &[&project,&dataset,&key,&revision,&source.table.id_column,&source.table.geometry_column,&start])?.map(normalize_source_geometry).transpose()
     }
 
     pub(super) fn current_start(&mut self, project: &str, dataset: &str, key: &str) -> Result<i64> {
