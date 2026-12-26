@@ -407,7 +407,7 @@ export function PublishDialog({
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent>
-                {listOpen && (
+                {listOpen && (pending || reviewed) && (
                   <ChangeList
                     project={project}
                     beforeLabel="基线"
