@@ -486,6 +486,14 @@ impl pb::geo_ledger_server::GeoLedger for Service {
         // call already checked the limit and reserved the encoded response on this lease.
         let bytes = value.encode_to_vec();
         lease.shrink(bytes.len());
+        // Tonic also bounds each DataChunk. Allow for two tags, the length
+        // of up to 64 KiB of data and the u32-bounded total on the first chunk.
+        const CHUNK_OVERHEAD: usize = 2 + 3 + 5;
+        let chunk_size = self
+            .limits
+            .max_response_bytes
+            .saturating_sub(CHUNK_OVERHEAD)
+            .clamp(1, 64 * 1024);
         let mut bytes = Some(bytes);
         let mut lease = Some(lease);
         let mut offset = 0;
@@ -498,7 +506,7 @@ impl pb::geo_ledger_server::GeoLedger for Service {
                 return None;
             }
             let _lease = &lease;
-            let end = offset.saturating_add(64 * 1024).min(source.len());
+            let end = offset.saturating_add(chunk_size).min(source.len());
             let chunk = pb::DataChunk {
                 data: source[offset..end].to_vec(),
                 total_bytes: if emitted { 0 } else { source.len() as u64 },
