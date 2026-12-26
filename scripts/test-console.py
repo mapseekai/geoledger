@@ -300,7 +300,7 @@ with sync_playwright() as p:
     publish=page.get_by_role('dialog',name='发布到新版本')
     publish.get_by_role('button',name='变更明细',exact=True).click()
     changes=publish.get_by_role('list',name='要素变更',exact=True)
-    expect(changes).to_contain_text('p1')
+    expect(changes).to_contain_text('p2')
     page.get_by_role('dialog').get_by_role('button',name='解决冲突',exact=True).click()
     page.get_by_role('button',name='批量操作').click()
     page.get_by_role('menuitem',name='全部采用已发布').click()
