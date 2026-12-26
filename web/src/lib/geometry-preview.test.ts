@@ -65,6 +65,17 @@ test("projected and geographic XY overlays fit points, lines and polygons withou
   );
 });
 
+test("a tiny horizontal separation keeps both points finite and ordered", () => {
+  const [[a], [b]] = previewShapes(
+    [0, 1e-307].map((x) => ({ type: "Point", coordinates: [x, 180] })),
+    { width: 280, height: 200, padding: 18 },
+  );
+  assert(a.kind === "point" && b.kind === "point");
+  assert(18 <= a.x && a.x < b.x && b.x <= 262);
+  assert.equal(a.y, 100);
+  assert.equal(b.y, 100);
+});
+
 test("null, empty and non-numeric thumbnail coordinates produce no shapes", () => {
   const shapes = previewShapes(
     [

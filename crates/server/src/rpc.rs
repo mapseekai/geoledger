@@ -413,6 +413,11 @@ impl pb::geo_ledger_server::GeoLedger for Service {
                     let mut total = None;
                     while let Some(chunk) =
                         stream.message().await.map_err(|error| match error.code() {
+                            Code::ResourceExhausted
+                                if error.message() == resources::RECEIVE_BUSY =>
+                            {
+                                Error::new(429, resources::RECEIVE_BUSY)
+                            }
                             Code::ResourceExhausted | Code::OutOfRange => {
                                 Error::new(413, "upload exceeds request byte budget")
                             }

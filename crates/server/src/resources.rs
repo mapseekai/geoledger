@@ -8,6 +8,7 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 const UNIT: usize = 1024;
+pub(super) const RECEIVE_BUSY: &str = "receive memory budget exhausted";
 fn units(bytes: usize) -> u32 {
     bytes.div_ceil(UNIT).max(1).min(u32::MAX as usize) as u32
 }
@@ -121,9 +122,9 @@ impl GrpcFrames {
                 }
                 // Tonic reserves the announced message size after reading this header.
                 // Charge it now, even when the sender stalls before transmitting the payload.
-                lease.grow(self.declared).map_err(|_| {
-                    tonic::Status::resource_exhausted("receive memory budget exhausted")
-                })?;
+                lease
+                    .grow(self.declared)
+                    .map_err(|_| tonic::Status::resource_exhausted(RECEIVE_BUSY))?;
                 self.remaining = len;
                 self.header_len = 0;
             }
@@ -178,7 +179,7 @@ where
                     }
                     if this.lease.grow(this.bytes).is_err() {
                         return Poll::Ready(Some(Err(tonic::Status::resource_exhausted(
-                            "receive memory budget exhausted",
+                            RECEIVE_BUSY,
                         ))));
                     }
                 }

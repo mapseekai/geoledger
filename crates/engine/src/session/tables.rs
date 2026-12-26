@@ -354,21 +354,45 @@ impl SqlTransaction {
         }
         // Check the same projection that clients will read before binding the table.
         let properties = source_properties("$1", "$2");
+        let geom = quote(&table_source.geometry_column);
+        let projection =
+            format!("ST_AsGeoJSON(t.{geom},17,0) AS geom, {properties}::text AS props");
+        // A valid source row may use most of the result budget. Return just its
+        // tuple ID in the cursor and fetch it alone under the same table lock.
+        let per_row = (self.0.result_limit / 32).saturating_sub(32) as i64;
         self.execute(&format!(
-            "DECLARE gl_source_validation NO SCROLL CURSOR FOR SELECT ST_AsGeoJSON(t.{},17,0),{properties}::text FROM {table} t",
-            quote(&table_source.geometry_column)
-        ), &[&table_source.id_column, &table_source.geometry_column])?;
+            "DECLARE gl_source_validation NO SCROLL CURSOR FOR
+             SELECT CASE WHEN small THEN geom END, CASE WHEN small THEN props END, CASE WHEN NOT small THEN tid END
+             FROM (SELECT *, coalesce(octet_length(geom),0)::bigint + octet_length(props) <= $3 AS small
+                   FROM (SELECT {projection}, t.ctid::text AS tid FROM {table} t OFFSET 0) projected) sized"
+        ), &[&table_source.id_column, &table_source.geometry_column, &per_row])?;
+        let single = format!("SELECT {projection} FROM {table} t WHERE t.ctid=$3::text::tid");
         loop {
             let rows = self.query("FETCH FORWARD 32 FROM gl_source_validation", &[])?;
             if rows.is_empty() {
                 break;
             }
-            for row in rows {
+            let mut wide = Vec::new();
+            let validate = |row: Row| -> Result<()> {
                 crate::codec::parse(row.get::<_, String>(1usize)?.as_bytes())?;
                 if let Some(raw) = row.get::<_, Option<String>>(0usize)? {
                     let geometry = crate::codec::parse(raw.as_bytes())?;
                     crate::geometry::normalize(&geometry)?;
                 }
+                Ok(())
+            };
+            for row in rows {
+                if let Some(tid) = row.get::<_, Option<String>>(2usize)? {
+                    wide.push(tid);
+                } else {
+                    validate(row)?;
+                }
+            }
+            for tid in wide {
+                validate(self.query_one(
+                    &single,
+                    &[&table_source.id_column, &table_source.geometry_column, &tid],
+                )?)?;
             }
         }
         self.batch_execute("CLOSE gl_source_validation")?;

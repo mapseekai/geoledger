@@ -421,6 +421,14 @@ export function PublishDialog({
                         after,
                         limit: 50,
                       });
+                      if (!pending && r.version !== reviewed) {
+                        setInfo((prev) =>
+                          prev?.reviewed === reviewed
+                            ? { ...prev, reviewed: undefined }
+                            : prev,
+                        );
+                        throw new Error("工作区版本已变化，请重新检查。");
+                      }
                       return {
                         rows: r.changes,
                         next:

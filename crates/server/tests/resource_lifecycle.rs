@@ -244,6 +244,33 @@ async fn stream_budget_survives_slow_consumer_and_releases_at_eof_or_drop() -> T
         r.metadata_mut().insert("authorization",format!("Bearer {TOKEN}").parse()?);
         Ok(r)
     };
+    // The engine first enforces its JSON response budget. The same query
+    // must stream at the exact limit and fail one byte below it.
+    let expected = app.execute(
+        &common::user_id("ops"),
+        "features",
+        json!({"project":project,"dataset":dataset}),
+    )?;
+    let exact = serde_json::to_vec(&expected)?.len();
+    for limit in [exact, exact - 1] {
+        let bounded = Service::new_with_limits(
+            app.clone(),
+            Limits {
+                max_response_bytes: limit,
+                ..Limits::default()
+            },
+        );
+        let result = bounded.features_stream(query()?).await;
+        if limit == exact {
+            let mut stream = result?.into_inner();
+            assert!(stream.next().await.transpose()?.is_some());
+        } else {
+            assert_eq!(
+                result.err().ok_or("oversize response accepted")?.code(),
+                tonic::Code::ResourceExhausted
+            );
+        }
+    }
     let mut stream = service.features_stream(query()?).await?.into_inner();
     let error = service
         .features_stream(query()?)

@@ -126,7 +126,11 @@ fn call_input(data: &[u8]) -> Result<serde_json::Value, Box<dyn std::error::Erro
                             key.as_str(),
                             "$serde_json::private::RawValue" | "$serde_json::private::Number"
                         ) {
-                            return Err("reserved JSON object key".into());
+                            return Err(geoledger_client::Error::new(
+                                "invalid_argument",
+                                "reserved JSON object key",
+                            )
+                            .into());
                         }
                     }
                     break;
@@ -189,7 +193,12 @@ mod tests {
             let error = call_input(input.as_bytes())
                 .err()
                 .ok_or("accepted reserved key")?;
-            assert_eq!(error.to_string(), "reserved JSON object key");
+            let detail = error
+                .downcast_ref::<geoledger_client::Error>()
+                .ok_or("missing CLI error detail")?;
+            assert_eq!(detail.code, "invalid_argument");
+            assert!(!detail.uncertain);
+            assert_eq!(detail.message, "reserved JSON object key");
         }
         let value =
             call_input(br#"{"text":"$serde_json::private::Number","n":18446744073709551615}"#)?;

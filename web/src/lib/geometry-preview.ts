@@ -71,7 +71,8 @@ export function previewShapes(
     spanY = maxY - minY;
   const innerW = size.width - size.padding * 2,
     innerH = size.height - size.padding * 2;
-  const scale = spanX || spanY ? Math.min(innerW / spanX, innerH / spanY) : 1;
+  // A zero or subnormal span can overflow the ratio even for finite inputs.
+  const scale = Math.min(innerW / spanX, innerH / spanY, Number.MAX_VALUE);
   const offsetX = size.padding + (innerW - spanX * scale) / 2,
     offsetY = size.padding + (innerH - spanY * scale) / 2;
   const project = ([x, y]: Position): Position => [

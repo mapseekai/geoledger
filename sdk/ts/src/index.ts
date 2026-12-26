@@ -256,6 +256,7 @@ export class Client {
   #call<W, T>(
     send: (cb: (error: ServiceError | null, response?: W) => void) => void,
     decode: (reply: W) => T,
+    invalidMessage = "invalid data received from server",
   ): Promise<T> {
     if (this.#closed) return Promise.reject(invalid("client is closed"));
     return new Promise((resolve, reject) => {
@@ -272,7 +273,7 @@ export class Client {
             reject(
               new GeoLedgerError(
                 "invalid_response",
-                "invalid data received from server",
+                invalidMessage,
                 undefined,
                 undefined,
                 true,
@@ -654,10 +655,10 @@ export class Client {
     }, (reply) => {
       const result = convert.decodeSaveResult(reply);
       if (result.version !== version + 1n || result.version > 9223372036854775807n || result.changes < 0n) {
-        throw new Error("invalid save response; refresh the workspace before retrying");
+        throw new Error("invalid save result");
       }
       return result;
-    });
+    }, "invalid save response; refresh the workspace before retrying");
   }
 
   diff(

@@ -566,6 +566,17 @@ fn registration_rejects_invalid_property_columns_atomically() -> TestResult {
             json!({"project":project,"dataset":exact,"feature_id":"2"}),
         )?;
         assert_eq!(read["properties"]["n"], u64::MAX);
+        // A whole cursor batch exceeds 64 KiB, but each projected row fits.
+        db.batch_execute("CREATE TABLE business.wide_values(id bigint PRIMARY KEY, v text, geom geometry(Point,0));
+            INSERT INTO business.wide_values SELECT i, repeat('x',3000), NULL FROM generate_series(1,32) i")?;
+        let bounded = app.clone().with_response_limit(65536);
+        let registered = bounded.execute(alice,"create_dataset",json!({"project":project,"name":"wide values","postgis_table":{"schema":"business","table":"wide_values","id_column":"id","geometry_column":"geom"}}))?;
+        let first = bounded.execute(
+            alice,
+            "features",
+            json!({"project":project,"dataset":registered["dataset"],"feature_id":"1"}),
+        )?;
+        assert_eq!(first["properties"]["v"], "x".repeat(3000));
         db.batch_execute("ALTER TABLE business.wide DROP COLUMN n256")?;
         let dataset = register("wide")?["dataset"].clone();
         assert_eq!(
@@ -1307,6 +1318,28 @@ fn publication_source_rejections_are_local_and_atomic() -> TestResult {
             conflict.body["conflicts"][0]["fields"],
             json!(["/geometry"])
         );
+
+        // A field-only publication reads a page, then archives the old source
+        // geometry. The retained baseline must match an unchanged later save.
+        for (table, trigger) in [("field_plain", false), ("field_trigger", true)] {
+            db.batch_execute(&format!("CREATE TABLE business.{table}(id text PRIMARY KEY,geom geometry(Point,0)); INSERT INTO business.{table} VALUES('one',ST_MakePoint(1,2))"))?;
+            if trigger {
+                db.batch_execute(&format!("CREATE TRIGGER keep_row BEFORE INSERT OR UPDATE ON business.{table} FOR EACH ROW EXECUTE FUNCTION business.keep_row()"))?;
+            }
+            let d=run("create_dataset",json!({"name":table,"postgis_table":{"schema":"business","table":table,"id_column":"id","geometry_column":"geom"}}))?["dataset"].clone();
+            let old = run("create_workspace", json!({}))?["workspace"].clone();
+            let field = run("create_workspace", json!({}))?["workspace"].clone();
+            run(
+                "save",
+                json!({"workspace":field,"expected_workspace_version":0,"schema_edits":[{"dataset":d,"add":[{"name":"note","type":"string"}]}]}),
+            )?;
+            publish(&field)?;
+            let saved = run(
+                "save",
+                json!({"workspace":old,"expected_workspace_version":0,"edits":[{"dataset":d,"feature_id":"one","feature":{"id":"one","type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,2]}}}]}),
+            )?;
+            assert_eq!(saved["changes"], 0, "{table}");
+        }
 
         // Both the set-based path and tables with business triggers must compare
         // against the exact original XYZ, even when the rounded EWKB matches.

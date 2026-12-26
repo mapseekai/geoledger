@@ -227,7 +227,8 @@ test("invalid unary and streaming save replies cannot move the local version", a
       { version: "6", changes: "1", warnings: [] },
       { version: "5", changes: "-1", warnings: [] },
     ]) {
-      await assert.rejects(w.save("d", raw), (e) => e.code === "invalid_response" && e.uncertain);
+      await assert.rejects(w.save("d", raw), (e) =>
+        e.code === "invalid_response" && e.uncertain && /refresh the workspace/.test(e.message));
       assert.equal(w.info.version, 4n);
     }
     reply = { version: "5", changes: "1", warnings: [] };

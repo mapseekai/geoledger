@@ -532,6 +532,22 @@ mod tests {
                         .await
                 );
                 assert_eq!(service.password_capacity.available_permits(), 3);
+                // Dropping the HTTP waiter must not return the queued worker's slot early.
+                let mut abandoned = Box::pin(tower::ServiceExt::oneshot(
+                    router(service.clone()),
+                    axum::http::Request::builder()
+                        .uri("/metrics")
+                        .header(header, &credential)
+                        .body(axum::body::Body::empty())?,
+                ));
+                assert!(
+                    std::future::poll_fn(|cx| Poll::Ready(
+                        abandoned.as_mut().poll(cx).is_pending()
+                    ))
+                    .await
+                );
+                drop(abandoned);
+                assert_eq!(service.password_capacity.available_permits(), 2);
                 tokio::time::sleep(Duration::from_millis(1100)).await;
                 release.send(())?;
                 worker.await??;
@@ -540,6 +556,7 @@ mod tests {
                 let error = admission.await.err().ok_or("expected expired admission")?;
                 assert_eq!(error.status, 504);
                 assert_eq!(scrape.await?.status(), 504);
+                tokio::time::timeout(Duration::from_secs(1), service.wait_for_idle()).await?;
                 assert_eq!(service.password_capacity.available_permits(), 4);
                 assert_eq!(
                     storage.0.load(Ordering::SeqCst),

@@ -282,7 +282,15 @@ async fn present_null_is_not_a_deletion() -> TestResult {
         Ok(request)
     }
     let dir = common::tempdir()?;
-    let server = start_with(dir.path(), &["--max-request-bytes", "1024"])?;
+    let server = start_with(
+        dir.path(),
+        &[
+            "--max-request-bytes",
+            "1024",
+            "--request-memory-bytes",
+            "1024",
+        ],
+    )?;
     let client = connect(&server, common::KEY).await?;
     let project = client.create_project("presence").await?.id;
     let dataset = client
@@ -340,10 +348,22 @@ async fn present_null_is_not_a_deletion() -> TestResult {
             tonic::Code::InvalidArgument
         );
     }
-    for (total_bytes, size, code) in [
-        (1024, 1024, tonic::Code::ResourceExhausted), // encoded frame exceeds budget
-        (1025, 1, tonic::Code::ResourceExhausted),    // declared total exceeds budget
-        (2, 1, tonic::Code::InvalidArgument),
+    for (total_bytes, size, code, detail) in [
+        // The 1024-byte protobuf fits. The five-byte frame header exceeds the pool.
+        (1018, 1018, tonic::Code::ResourceExhausted, "busy"),
+        (
+            1024,
+            1024,
+            tonic::Code::ResourceExhausted,
+            "resource_exhausted",
+        ),
+        (
+            1025,
+            1,
+            tonic::Code::ResourceExhausted,
+            "resource_exhausted",
+        ),
+        (2, 1, tonic::Code::InvalidArgument, "invalid_argument"),
     ] {
         let chunk = pb::DataChunk {
             total_bytes,
@@ -355,6 +375,16 @@ async fn present_null_is_not_a_deletion() -> TestResult {
             .err()
             .ok_or("accepted invalid upload")?;
         assert_eq!(status.code(), code, "{status}");
+        let envelope = pb::RpcStatus::decode(status.details())?;
+        let reason = pb::ErrorDetail::decode(
+            envelope
+                .details
+                .first()
+                .ok_or("missing upload error detail")?
+                .value
+                .as_slice(),
+        )?;
+        assert_eq!(reason.code, detail);
     }
     // A successful deletion at the original version proves all failures were atomic.
     save.edits[0].feature = None;
