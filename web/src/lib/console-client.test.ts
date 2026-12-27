@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { releasePublication } from "./publication";
 import { consoleClient, authRequest } from "./console-client";
 import { execute, encode } from "./operations";
 import { stringifyJson, GeoLedgerError } from "@geoledger/client";
@@ -324,6 +325,42 @@ test("HTTP admission and timeout errors match SDK uncertainty and fallback codes
   const originalSecret = process.env.GL_WEB_SESSION_SECRET;
   process.env.GL_WEB_SESSION_SECRET = "test-only-session-secret-".repeat(3);
   try {
+    const client = consoleClient("test-session");
+    const original = {
+      project: "p",
+      workspace: "w",
+      expectedWorkspaceVersion: 4n,
+      requestId: "733fcf66-a9a6-4636-9496-cc7d831f7789",
+      message: "publish",
+    };
+    const bodies: string[] = [];
+    globalThis.fetch = async (_, init) => {
+      bodies.push(String(init?.body));
+      return bodies.length < 3
+        ? new Response(
+            JSON.stringify({
+              error: { code: "cancelled", message: "cancelled" },
+            }),
+            { status: 409 },
+          )
+        : new Response(
+            '{"revision":6,"workspace":"w","version":5,"status":"published","changes":1}',
+          );
+    };
+    for (const pending of [false, true]) {
+      await assert.rejects(client.publish(original), (error) => {
+        assert(error instanceof GeoLedgerError);
+        assert.equal(error.code, "cancelled");
+        assert.equal(error.uncertain, true);
+        assert.equal(
+          releasePublication(409, error.uncertain, pending, error.code),
+          false,
+        );
+        return true;
+      });
+    }
+    assert.equal((await client.publish(original)).version, 5n);
+    assert.deepEqual(bodies, [bodies[0], bodies[0], bodies[0]]);
     for (const [status, code] of [
       [413, "resource_exhausted"],
       [429, "resource_exhausted"],

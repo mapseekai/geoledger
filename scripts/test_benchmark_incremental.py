@@ -13,7 +13,7 @@ import textwrap
 import unittest
 from unittest.mock import patch
 
-from benchmark_incremental import (collection, rows, self_test_source_crud, check_results,
+from benchmark_incremental import (collection, rows, self_test_source_crud, check_results, historical_fixture,
     compact, fixture_crs, postgis_srid, postgis_seed_sql, shift_geometry, sqlite_seed,
     check_storage_format, STORAGE_FORMAT, INTERNAL_SRID)
 
@@ -91,6 +91,12 @@ esac
 
 
 class FixtureTests(unittest.TestCase):
+    def test_history_uses_the_original_revision(self):
+        self.assertEqual(historical_fixture("p", "d", 42, 2, 9)["revision"], 2)
+        for revision in (0, 9, 10):
+            with self.assertRaisesRegex(ValueError, "older than HEAD"):
+                historical_fixture("p", "d", 42, revision, 9)
+
     def test_source_batches_detect_partial_writes_and_corruption(self):
         self_test_source_crud()
 
@@ -299,6 +305,35 @@ class SpatialiteSeedTests(unittest.TestCase):
 
 
 class SoakSummaryTests(unittest.TestCase):
+    def test_every_row_and_receipt_are_checked_at_the_published_revision(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('soak', Path(__file__).with_name('load-incremental.py'))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        features = [{'id': f'batch-{n}', 'properties': {'n': n}, 'geometry': None} for n in range(2)]
+        receipt = {'revision': 5, 'changes': 2, 'status': 'published'}
+
+        def verify(action, rows, acknowledged=receipt, revision=5):
+            def read(op, body):
+                self.assertEqual((op, body['revision'], body['dataset']), ('features', 5, 'd'))
+                page = [row for row in rows if row['id'] > body['after']]
+                return {'revision': revision, 'features': page[:1],
+                        'next_after': page[0]['id'] if len(page) > 1 else None}
+            module.verify_stage(read, 'd', features, action, acknowledged)
+
+        verify('add', features)
+        verify('delete', [])
+        with self.assertRaisesRegex(RuntimeError, 'missing'):
+            verify('add', features[:1])
+        with self.assertRaisesRegex(RuntimeError, 'mismatch'):
+            verify('modify', [features[0], dict(features[1], properties={'n': 0})])
+        with self.assertRaisesRegex(RuntimeError, 'mismatch'):
+            verify('delete', features[1:])
+        with self.assertRaisesRegex(RuntimeError, 'receipt'):
+            verify('modify', features, dict(receipt, changes=1))
+        with self.assertRaisesRegex(RuntimeError, 'revision'):
+            verify('modify', features, revision=6)
+
     def test_nonfinite_latency_still_fails_the_gate(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('soak', Path(__file__).with_name('load-incremental.py'))

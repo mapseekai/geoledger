@@ -150,13 +150,14 @@ async fn unconsumed_http_response_holds_and_releases_its_budget() -> TestResult 
 async fn cancelled_waiter_does_not_hide_running_or_completed_operation() -> TestResult {
     let dir = common::tempdir()?;
     let path = dir.path().join("state.db");
-    let router = geoledger_server::router(service(
+    let service = service(
         &path,
         Limits {
             max_concurrency: 1,
             ..Limits::default()
         },
-    )?);
+    )?;
+    let router = geoledger_server::router(service.clone());
     let control = rusqlite::Connection::open(&path)?;
     control.execute_batch("BEGIN IMMEDIATE")?;
     let r = router.clone();
@@ -183,7 +184,13 @@ async fn cancelled_waiter_does_not_hide_running_or_completed_operation() -> Test
             .await?
             .contains("geoledger_in_flight_requests 1\n")
     );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), service.wait_for_idle())
+            .await
+            .is_err()
+    );
     control.execute_batch("ROLLBACK")?;
+    tokio::time::timeout(Duration::from_secs(3), service.wait_for_idle()).await?;
     tokio::time::timeout(Duration::from_secs(3),async {
         loop {
             let text = metrics(&router).await?;
@@ -200,13 +207,10 @@ async fn cancelled_waiter_does_not_hide_running_or_completed_operation() -> Test
     Ok(())
 }
 
-#[tokio::test]
-async fn stream_budget_survives_slow_consumer_and_releases_at_eof_or_drop() -> TestResult {
-    use geoledger_rpc::v1::{self as pb, geo_ledger_server::GeoLedger};
-    use tokio_stream::StreamExt;
-    let dir = common::tempdir()?;
-    let path = dir.path().join("stream.db");
-    let app = Application::new(Storage::Sqlite(path.clone()));
+fn stream_dataset(
+    path: &std::path::Path,
+) -> Result<(Application, String, String), Box<dyn std::error::Error + Send + Sync>> {
+    let app = Application::new(Storage::Sqlite(path.to_owned()));
     app.initialize()?;
     let project = app.execute(
         &common::user_id("ops"),
@@ -224,6 +228,16 @@ async fn stream_budget_survives_slow_consumer_and_releases_at_eof_or_drop() -> T
         .as_str()
         .ok_or("dataset")?
         .to_owned();
+    Ok((app, project, dataset))
+}
+
+#[tokio::test]
+async fn stream_budget_survives_slow_consumer_and_releases_at_eof_or_drop() -> TestResult {
+    use geoledger_rpc::v1::{self as pb, geo_ledger_server::GeoLedger};
+    use tokio_stream::StreamExt;
+    let dir = common::tempdir()?;
+    let path = dir.path().join("stream.db");
+    let (app, project, dataset) = stream_dataset(&path)?;
     let service = service(
         &path,
         Limits {
@@ -237,6 +251,33 @@ async fn stream_budget_survives_slow_consumer_and_releases_at_eof_or_drop() -> T
         r.metadata_mut().insert("authorization",format!("Bearer {TOKEN}").parse()?);
         Ok(r)
     };
+    // The engine first enforces its JSON response budget. The same query
+    // must stream at the exact limit and fail one byte below it.
+    let expected = app.execute(
+        &common::user_id("ops"),
+        "features",
+        json!({"project":project,"dataset":dataset}),
+    )?;
+    let exact = serde_json::to_vec(&expected)?.len();
+    for limit in [exact, exact - 1] {
+        let bounded = Service::new_with_limits(
+            app.clone(),
+            Limits {
+                max_response_bytes: limit,
+                ..Limits::default()
+            },
+        );
+        let result = bounded.features_stream(query()?).await;
+        if limit == exact {
+            let mut stream = result?.into_inner();
+            assert!(stream.next().await.transpose()?.is_some());
+        } else {
+            assert_eq!(
+                result.err().ok_or("oversize response accepted")?.code(),
+                tonic::Code::ResourceExhausted
+            );
+        }
+    }
     let mut stream = service.features_stream(query()?).await?.into_inner();
     let error = service
         .features_stream(query()?)
@@ -252,6 +293,95 @@ async fn stream_budget_survives_slow_consumer_and_releases_at_eof_or_drop() -> T
     drop(another);
     let recovered = service.features_stream(query()?).await?.into_inner();
     drop((recovered, stream));
+    Ok(())
+}
+
+#[tokio::test]
+async fn features_stream_bounds_both_reply_and_encoded_chunks() -> TestResult {
+    use geoledger_rpc::v1::{self as pb, geo_ledger_server::GeoLedger};
+    use prost::Message;
+    use tokio_stream::StreamExt;
+
+    let dir = common::tempdir()?;
+    let path = dir.path().join("stream.db");
+    let (app, project, dataset) = stream_dataset(&path)?;
+    common::seed(&path, &[("ops", TOKEN, true)])?;
+    // Many small features make protobuf larger than JSON. Check both the
+    // logical reply budget and tonic's limit on each encoded DataChunk.
+    let user = common::user_id("ops");
+    let workspace =
+        app.execute(&user, "create_workspace", json!({"project":project}))?["workspace"]
+            .as_str()
+            .ok_or("workspace")?
+            .to_owned();
+    let edits: Vec<_> = (0..96)
+        .map(|n| {
+            let id = n.to_string();
+            json!({"dataset":dataset,"feature_id":id,"feature":{
+                "type":"Feature","id":id,"geometry":null,"properties":{}
+            }})
+        })
+        .collect();
+    app.execute(
+        &user,
+        "save",
+        json!({
+            "project":project,"workspace":workspace,"expected_workspace_version":0,"edits":edits
+        }),
+    )?;
+    let auth = format!("Bearer {TOKEN}").parse::<tonic::metadata::AsciiMetadataValue>()?;
+    let draft = || {
+        let mut request = tonic::Request::new(pb::FeaturesRequest {
+            project: project.clone(),
+            dataset: dataset.clone(),
+            workspace: Some(workspace.clone()),
+            limit: Some(100),
+            ..Default::default()
+        });
+        request.metadata_mut().insert("authorization", auth.clone());
+        request
+    };
+    let baseline = Service::new_with_limits(app.clone(), Limits::default());
+    let reply = baseline.features(draft()).await?.into_inner();
+    assert_eq!(reply.features.len(), 96);
+    let wire = reply.encoded_len();
+    let json = app.execute(
+        &user,
+        "features",
+        json!({
+            "project":project,"dataset":dataset,"workspace":workspace,"limit":100
+        }),
+    )?;
+    assert!(serde_json::to_vec(&json)?.len() < wire);
+    for limit in [wire, wire - 1] {
+        let bounded = Service::new_with_limits(
+            app.clone(),
+            Limits {
+                max_response_bytes: limit,
+                ..Limits::default()
+            },
+        );
+        let result = bounded.features_stream(draft()).await;
+        if limit < wire {
+            assert_eq!(
+                result.err().ok_or("oversize protobuf accepted")?.code(),
+                tonic::Code::ResourceExhausted
+            );
+            continue;
+        }
+        let mut stream = result?.into_inner();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk?;
+            assert!(chunk.encoded_len() <= limit);
+            assert_eq!(
+                chunk.total_bytes,
+                if bytes.is_empty() { wire as u64 } else { 0 }
+            );
+            bytes.extend(chunk.data);
+        }
+        assert_eq!(bytes, reply.encode_to_vec());
+    }
     Ok(())
 }
 

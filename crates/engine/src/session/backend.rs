@@ -107,8 +107,12 @@ impl StorageMaintenance for SqlStorage {
             }
             // VACUUM INTO reads one consistent snapshot while writers continue (WAL).
             c.execute("VACUUM INTO $1", &[&target_text])?;
+            let deadline = c.deadline;
             drop(c);
-            verify_sqlite_file(target, timeout)
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .ok_or_else(|| Error::new(504, "backup deadline exceeded"))?;
+            verify_sqlite_file(target, remaining)
         })
     }
 }

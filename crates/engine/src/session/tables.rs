@@ -352,21 +352,47 @@ impl SqlTransaction {
                 "business identifiers must be nonempty, contain no control characters and be at most 256 bytes; geometries must match the column SRID",
             ));
         }
-        // Typmods allow empty single geometries and non-finite coordinates.
-        self.batch_execute(&format!(
-            "DECLARE gl_source_validation NO SCROLL CURSOR FOR SELECT ST_AsGeoJSON({},17,0) FROM {table}",
-            quote(&table_source.geometry_column)
-        ))?;
+        // Check the same projection that clients will read before binding the table.
+        let properties = source_properties("$1", "$2");
+        let geom = quote(&table_source.geometry_column);
+        let projection =
+            format!("ST_AsGeoJSON(t.{geom},17,0) AS geom, {properties}::text AS props");
+        // A valid source row may use most of the result budget. Return just its
+        // tuple ID in the cursor and fetch it alone under the same table lock.
+        let per_row = (self.0.result_limit / 32).saturating_sub(32) as i64;
+        self.execute(&format!(
+            "DECLARE gl_source_validation NO SCROLL CURSOR FOR
+             SELECT CASE WHEN small THEN geom END, CASE WHEN small THEN props END, CASE WHEN NOT small THEN tid END
+             FROM (SELECT *, coalesce(octet_length(geom),0)::bigint + octet_length(props) <= $3 AS small
+                   FROM (SELECT {projection}, t.ctid::text AS tid FROM {table} t OFFSET 0) projected) sized"
+        ), &[&table_source.id_column, &table_source.geometry_column, &per_row])?;
+        let single = format!("SELECT {projection} FROM {table} t WHERE t.ctid=$3::text::tid");
         loop {
             let rows = self.query("FETCH FORWARD 32 FROM gl_source_validation", &[])?;
             if rows.is_empty() {
                 break;
             }
-            for row in rows {
+            let mut wide = Vec::new();
+            let validate = |row: Row| -> Result<()> {
+                crate::codec::parse(row.get::<_, String>(1usize)?.as_bytes())?;
                 if let Some(raw) = row.get::<_, Option<String>>(0usize)? {
-                    let geometry = serde_json::from_str(&raw).map_err(|_| crate::bad())?;
+                    let geometry = crate::codec::parse(raw.as_bytes())?;
                     crate::geometry::normalize(&geometry)?;
                 }
+                Ok(())
+            };
+            for row in rows {
+                if let Some(tid) = row.get::<_, Option<String>>(2usize)? {
+                    wide.push(tid);
+                } else {
+                    validate(row)?;
+                }
+            }
+            for tid in wide {
+                validate(self.query_one(
+                    &single,
+                    &[&table_source.id_column, &table_source.geometry_column, &tid],
+                )?)?;
             }
         }
         self.batch_execute("CLOSE gl_source_validation")?;
@@ -464,7 +490,8 @@ impl SqlTransaction {
             "s.before_value"
         };
         let properties = source_properties("$2", "$3");
-        let mismatch: bool = self.query_one(&format!("SELECT EXISTS(SELECT 1 FROM ({keys}) k LEFT JOIN gl_merge_stage s ON s.dataset=$1 AND s.feature_id=k.feature_id LEFT JOIN LATERAL (SELECT t.{id}::text AS feature_id,{properties} AS properties,t.{geom} AS geom FROM {table} t WHERE t.{id}=(jsonb_populate_record(NULL::{table},jsonb_build_object($2::text,k.feature_id))).{id} LIMIT 1) t ON true WHERE s.feature_id IS NULL OR t.properties IS DISTINCT FROM gl_json_field({value},'properties')::jsonb OR ST_SRID(t.geom)<>{srid} OR ST_AsEWKB(ST_SetSRID(t.geom,0)) IS DISTINCT FROM ST_AsEWKB(ST_SetSRID(ST_GeomFromGeoJSON(gl_json_field({value},'geometry')),0)) OR (t.feature_id IS NOT NULL AND (btrim(t.feature_id)='' OR octet_length(t.feature_id)>256)))"), &[&dataset,&source.table.id_column,&source.table.geometry_column,&source.table.schema,&source.table.table])?.get(0usize)?;
+        // EWKB alone compares two binary64 conversions and misses integer rounding.
+        let mismatch: bool = self.query_one(&format!("SELECT EXISTS(SELECT 1 FROM ({keys}) k LEFT JOIN gl_merge_stage s ON s.dataset=$1 AND s.feature_id=k.feature_id LEFT JOIN LATERAL (SELECT t.{id}::text AS feature_id,{properties} AS properties,t.{geom} AS geom FROM {table} t WHERE t.{id}=(jsonb_populate_record(NULL::{table},jsonb_build_object($2::text,k.feature_id))).{id} LIMIT 1) t ON true WHERE s.feature_id IS NULL OR t.properties IS DISTINCT FROM gl_json_field({value},'properties')::jsonb OR ST_SRID(t.geom)<>{srid} OR ST_AsGeoJSON(t.geom,17,0)::jsonb IS DISTINCT FROM gl_json_field({value},'geometry')::jsonb OR ST_AsEWKB(ST_SetSRID(t.geom,0)) IS DISTINCT FROM ST_AsEWKB(ST_SetSRID(ST_GeomFromGeoJSON(gl_json_field({value},'geometry')),0)) OR (t.feature_id IS NOT NULL AND (btrim(t.feature_id)='' OR octet_length(t.feature_id)>256)))"), &[&dataset,&source.table.id_column,&source.table.geometry_column,&source.table.schema,&source.table.table])?.get(0usize)?;
         if mismatch {
             return Err(drift());
         }

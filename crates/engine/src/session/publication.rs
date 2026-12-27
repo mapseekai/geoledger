@@ -400,6 +400,7 @@ impl SqlTransaction {
                 }
                 let count = versions.len();
                 for (row, version) in rows[after..].iter_mut().zip(versions) {
+                    let version = super::query::normalize_source_geometry(version)?;
                     if base == head {
                         row.0.extend(version.0.clone());
                     }

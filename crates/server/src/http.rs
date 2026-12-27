@@ -239,6 +239,7 @@ async fn ready(State(s): State<Service>) -> Response {
     }
 }
 async fn metrics(State(s): State<Service>, headers: HeaderMap) -> Response {
+    let started = std::time::Instant::now();
     let credential = match auth::credential(&headers, true) {
         Ok(value) => value,
         Err(e) => {
@@ -252,8 +253,14 @@ async fn metrics(State(s): State<Service>, headers: HeaderMap) -> Response {
         Err(_) => return error(Error::new(429, "authentication busy")),
     };
     let app = s.app.clone();
+    let timeout = s.limits.request_timeout;
     let authenticated = tokio::task::spawn_blocking(move || {
         let _permit = permit;
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(Error::new(504, "operation deadline exceeded"));
+        }
+        let app = app.with_timeout(remaining);
         match credential {
             auth::Credential::ApiKey(key) => app.authenticate_api_key(&key),
             auth::Credential::Session(session) => app.authenticate_session(&session),

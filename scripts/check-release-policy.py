@@ -61,7 +61,9 @@ def check(files: dict[str, str]) -> None:
     if any('credentials' not in needs(release[name]) for name in ('binaries', 'images')):
         raise ValueError('publishing requires SDK credential preflight')
     sdk_steps = release['sdks'].replace("      - name: Python client (PyPI trusted publishing)\n        if: steps.python-packages.outputs.pending == 'true'\n", "      - name: Python client (PyPI trusted publishing)\n")
-    for required in ('release-resume.py pypi', 'release-resume.py npm', 'release-resume.py go', '--sdk-consumer'):
+    for required in ('release-resume.py pypi', 'release-resume.py npm', 'release-resume.py go', '--sdk-consumer',
+                     'GOWORK=off', 'module=github.com/mapseekai/geoledger/sdk/go',
+                     'go get "$module@v$VERSION"', 'go build -mod=readonly -o go-smoke .'):
         if required not in release['sdks']:
             raise ValueError('SDK retry verification and installed-package acceptance are required')
     if re.search(r'^        if:', sdk_steps, re.M):

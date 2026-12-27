@@ -526,12 +526,29 @@ fn registration_rejects_invalid_property_columns_atomically() -> TestResult {
             json!({"project":project,"name":table,"postgis_table":{"schema":"business","table":table,"id_column":"id","geometry_column":"geom"}}),
         )
         };
-        for table in ["wide", "bad_name", "reserved_raw", "reserved_number"] {
+        db.batch_execute(
+            "CREATE TABLE business.large_number(id bigint PRIMARY KEY, n numeric, geom geometry(Point,0));
+             INSERT INTO business.large_number VALUES (1,18446744073709551616,NULL);
+             CREATE TABLE business.nested(id bigint PRIMARY KEY, data jsonb, geom geometry(Point,0));
+             INSERT INTO business.nested VALUES (1,'[{\"n\":18446744073709551616}]',NULL);",
+        )?;
+        for table in [
+            "wide",
+            "bad_name",
+            "reserved_raw",
+            "reserved_number",
+            "large_number",
+            "nested",
+        ] {
             let relation = format!("business.{table}");
             let before = registration_state(&mut db, &project, &relation)?;
             assert_eq!(
                 register(table).err().map(|e| e.status),
-                Some(400),
+                Some(if matches!(table, "large_number" | "nested") {
+                    422
+                } else {
+                    400
+                }),
                 "{table}"
             );
             assert_eq!(
@@ -541,6 +558,25 @@ fn registration_rejects_invalid_property_columns_atomically() -> TestResult {
             );
             assert_eq!(db.execute(&format!("UPDATE {relation} SET id=2"), &[])?, 1);
         }
+        db.batch_execute("UPDATE business.large_number SET n=18446744073709551615")?;
+        let exact = register("large_number")?["dataset"].clone();
+        let read = app.execute(
+            alice,
+            "features",
+            json!({"project":project,"dataset":exact,"feature_id":"2"}),
+        )?;
+        assert_eq!(read["properties"]["n"], u64::MAX);
+        // A whole cursor batch exceeds 64 KiB, but each projected row fits.
+        db.batch_execute("CREATE TABLE business.wide_values(id bigint PRIMARY KEY, v text, geom geometry(Point,0));
+            INSERT INTO business.wide_values SELECT i, repeat('x',3000), NULL FROM generate_series(1,32) i")?;
+        let bounded = app.clone().with_response_limit(65536);
+        let registered = bounded.execute(alice,"create_dataset",json!({"project":project,"name":"wide values","postgis_table":{"schema":"business","table":"wide_values","id_column":"id","geometry_column":"geom"}}))?;
+        let first = bounded.execute(
+            alice,
+            "features",
+            json!({"project":project,"dataset":registered["dataset"],"feature_id":"1"}),
+        )?;
+        assert_eq!(first["properties"]["v"], "x".repeat(3000));
         db.batch_execute("ALTER TABLE business.wide DROP COLUMN n256")?;
         let dataset = register("wide")?["dataset"].clone();
         assert_eq!(
@@ -1241,6 +1277,118 @@ fn publication_source_rejections_are_local_and_atomic() -> TestResult {
                     before,
                     "{table} {sqlstate} changed publication state"
                 );
+            }
+        }
+        db.batch_execute(
+            "CREATE TABLE business.moves(id text PRIMARY KEY,label text,geom geometry(Point,0));
+            INSERT INTO business.moves VALUES('one','original',ST_MakePoint(1,2))",
+        )?;
+        let moves = run("create_dataset",json!({"name":"moves","postgis_table":{"schema":"business","table":"moves","id_column":"id","geometry_column":"geom"}}))?["dataset"].clone();
+        let draft = |label: &str, x: i64| -> geoledger_engine::Result<(Value, Value)> {
+            let w = run("create_workspace", json!({}))?["workspace"].clone();
+            let feature = json!({"type":"Feature","id":"one","properties":{"label":label},"geometry":{"type":"Point","coordinates":[x,2]}});
+            let saved = run(
+                "save",
+                json!({"workspace":w,"expected_workspace_version":0,"edits":[{"dataset":moves,"feature_id":"one","feature":feature}]}),
+            )?;
+            Ok((w, saved["changes"].clone()))
+        };
+        let publish = |w: &Value| {
+            run(
+                "publish",
+                json!({"workspace":w,"expected_workspace_version":1,"request_id":uuid::Uuid::new_v4(),"message":"move"}),
+            )
+        };
+        assert_eq!(draft("original", 1)?.1, 0);
+        let (rounded, _) = draft("original", 9_007_199_254_740_993)?;
+        let before = snapshot(&mut db)?;
+        assert_eq!(publish(&rounded).err().map(|error| error.status), Some(409));
+        assert_eq!(snapshot(&mut db)?, before);
+        let (rename, _) = draft("updated", 1)?;
+        let (move_one, _) = draft("original", 3)?;
+        let (move_two, _) = draft("original", 4)?;
+        publish(&move_one)?;
+        assert_eq!(run("conflicts", json!({"workspace":rename}))?["total"], 0);
+        publish(&rename)?;
+        let merged = run("features", json!({"dataset":moves,"feature_id":"one"}))?;
+        assert_eq!(merged["geometry"]["coordinates"], json!([3, 2]));
+        assert_eq!(merged["properties"]["label"], "updated");
+        let conflict = publish(&move_two).err().ok_or("concurrent moves merged")?;
+        assert_eq!(
+            conflict.body["conflicts"][0]["fields"],
+            json!(["/geometry"])
+        );
+
+        // A field-only publication reads a page, then archives the old source
+        // geometry. The retained baseline must match an unchanged later save.
+        for (table, trigger) in [("field_plain", false), ("field_trigger", true)] {
+            db.batch_execute(&format!("CREATE TABLE business.{table}(id text PRIMARY KEY,geom geometry(Point,0)); INSERT INTO business.{table} VALUES('one',ST_MakePoint(1,2))"))?;
+            if trigger {
+                db.batch_execute(&format!("CREATE TRIGGER keep_row BEFORE INSERT OR UPDATE ON business.{table} FOR EACH ROW EXECUTE FUNCTION business.keep_row()"))?;
+            }
+            let d=run("create_dataset",json!({"name":table,"postgis_table":{"schema":"business","table":table,"id_column":"id","geometry_column":"geom"}}))?["dataset"].clone();
+            let old = run("create_workspace", json!({}))?["workspace"].clone();
+            let field = run("create_workspace", json!({}))?["workspace"].clone();
+            run(
+                "save",
+                json!({"workspace":field,"expected_workspace_version":0,"schema_edits":[{"dataset":d,"add":[{"name":"note","type":"string"}]}]}),
+            )?;
+            publish(&field)?;
+            let saved = run(
+                "save",
+                json!({"workspace":old,"expected_workspace_version":0,"edits":[{"dataset":d,"feature_id":"one","feature":{"id":"one","type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[1,2]}}}]}),
+            )?;
+            assert_eq!(saved["changes"], 0, "{table}");
+        }
+
+        // Both the set-based path and tables with business triggers must compare
+        // against the exact original XYZ, even when the rounded EWKB matches.
+        for (table, trigger) in [("batch_xyz", false), ("row_xyz", true)] {
+            db.batch_execute(&format!(
+                "CREATE TABLE business.{table}(id text PRIMARY KEY, geom geometry(PointZ,0))"
+            ))?;
+            if trigger {
+                db.batch_execute(&format!("CREATE TRIGGER keep_row BEFORE INSERT OR UPDATE ON business.{table} FOR EACH ROW EXECUTE FUNCTION business.keep_row()"))?;
+            }
+            let dataset = run("create_dataset",json!({"name":table,"postgis_table":{"schema":"business","table":table,"id_column":"id","geometry_column":"geom"}}))?["dataset"].clone();
+            for n in [
+                9_007_199_254_740_993i64,
+                -9_007_199_254_740_993,
+                9_007_199_254_740_991,
+                -9_007_199_254_740_992,
+            ] {
+                let workspace = run("create_workspace", json!({}))?["workspace"].clone();
+                let id = n.to_string();
+                let coordinates = if n > 0 {
+                    json!([n, 2, 3])
+                } else {
+                    json!([1, 2, n])
+                };
+                let feature = json!({"type":"Feature","id":id,"properties":{},"geometry":{"type":"Point","coordinates":coordinates}});
+                run(
+                    "save",
+                    json!({"workspace":workspace,"expected_workspace_version":0,"edits":[{"dataset":dataset,"feature_id":id,"feature":feature}]}),
+                )?;
+                let before = snapshot(&mut db)?;
+                let request = json!({"workspace":workspace,"expected_workspace_version":1,"request_id":uuid::Uuid::new_v4(),"message":"exact coordinates"});
+                let published = run("publish", request.clone());
+                if n.abs() > 1 << 53 {
+                    let error = published.err().ok_or("rounded coordinate was published")?;
+                    assert!((400..500).contains(&error.status));
+                    assert_eq!(snapshot(&mut db)?, before);
+                    assert!(
+                        db.query_opt(
+                            &format!("SELECT 1 FROM business.{table} WHERE id=$1"),
+                            &[&id]
+                        )?
+                        .is_none()
+                    );
+                } else {
+                    let receipt = published?;
+                    assert_eq!(run("publish", request)?["revision"], receipt["revision"]);
+                    let actual = run("features", json!({"dataset":dataset,"feature_id":id}))?;
+                    assert_eq!(actual["geometry"]["coordinates"], coordinates);
+                }
             }
         }
         // The same SQLSTATE outside source publication keeps its original mapping.

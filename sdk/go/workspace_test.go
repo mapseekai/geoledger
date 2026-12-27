@@ -64,6 +64,26 @@ func requireBusinessError(t *testing.T, err error, code string, uncertain bool) 
 	}
 }
 
+func TestSavePreservesFeatureIDBeforeMarshaling(t *testing.T) {
+	rpc := &contractRPC{}
+	w := draftWith(rpc)
+	invalidID := Feature{Type: "Feature", ID: "\xff"}
+	for _, input := range []any{invalidID, &invalidID, map[string]any{"id": invalidID.ID}} {
+		_, err := w.Save(context.Background(), "dataset", input)
+		requireBusinessError(t, err, "invalid_argument", false)
+	}
+	if len(rpc.saves) != 0 || w.Info().Version != 4 {
+		t.Fatal("invalid ID changed the draft")
+	}
+	valid := Feature{Type: "Feature", ID: "\uFFFD", Properties: map[string]any{}}
+	if _, err := w.Save(context.Background(), "dataset", &valid); err != nil {
+		t.Fatal(err)
+	}
+	if len(rpc.saves) != 1 || rpc.saves[0].Edits[0].FeatureId != valid.ID || w.Info().Version != 5 {
+		t.Fatal("a literal replacement character is a valid ID")
+	}
+}
+
 func TestMissingFeatureCannotBecomeDeletion(t *testing.T) {
 	rpc := &contractRPC{}
 	w := draftWith(rpc)
