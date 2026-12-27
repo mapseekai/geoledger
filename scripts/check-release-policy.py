@@ -24,7 +24,7 @@ def check(files: dict[str, str]) -> None:
     release, hub, images, ci = (jobs(files[n]) for n in ('release.yml', 'dockerhub.yml', 'secure-images.yml', 'ci.yml'))
     # A declared dependency is not a gate when the dependent job overrides
     # failure propagation, or a required quality job is allowed to be skipped.
-    for graph, names in ((release, ('quality', 'credentials', 'binaries', 'images', 'github-release', 'sdks', 'complete')),
+    for graph, names in ((release, ('quality', 'credentials', 'verify', 'binaries', 'images', 'github-release', 'sdks', 'complete')),
                          (hub, ('quality', 'images')),
                          (images, ('build-scan', 'merge-scan', 'verify-receipt', 'publish')),
                          (ci, ('source', 'linux', 'web', 'msrv', 'windows', 'supply-chain', 'postgis-release'))):
@@ -296,6 +296,11 @@ def check_tag_release(files: dict[str, str]) -> None:
     for name in ('quality', 'credentials', 'verify'):
         if needs(graph[name]):
             raise ValueError('tag release preflight must run directly')
+    steps = re.split(r'^      - ', graph['verify'], flags=re.M)
+    if not any('        run: python3 scripts/release-resume.py check-go' in step.splitlines()
+               and '          GH_TOKEN: ${{ github.token }}' in step.splitlines()
+               and not re.search(r'^        if:', step, re.M) for step in steps):
+        raise ValueError('complete releases must check the Go module tag before publishing')
 
 
 def check_node_lock(lock: dict, recipe: str) -> None:

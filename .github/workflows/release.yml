@@ -43,6 +43,10 @@ jobs:
       - id: version
         name: Exact tag and all package versions
         run: python3 scripts/check-release-version.py --tag "$GITHUB_REF_NAME"
+      - name: Check the Go module tag before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-resume.py check-go
   binaries:
     needs: [verify, quality, credentials]
     strategy:
