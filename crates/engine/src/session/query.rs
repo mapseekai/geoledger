@@ -1,5 +1,15 @@
 use super::*;
 
+// PostGIS emits keys in a different order from a draft. Compare the same
+// representation in both (properties, geometry) and (id, properties, geometry).
+pub(super) fn normalize_source_geometry(mut row: Row) -> Result<Row> {
+    if let Some(Cell::Text(raw)) = row.0.last_mut() {
+        let geometry = crate::codec::stored(raw)?;
+        *raw = crate::geometry::normalize(&geometry)?.ok_or_else(crate::bad)?;
+    }
+    Ok(row)
+}
+
 impl FeatureRepository for SqlTransaction {
     fn feature_page(&mut self, r: &crate::repository::FeatureQuery) -> Result<Vec<Row>> {
         self.feature_rows(r, true)
@@ -21,6 +31,9 @@ impl FeatureRepository for SqlTransaction {
         revision: i64,
     ) -> Result<Option<Row>> {
         if let Some(row) = self.query_opt("SELECT properties,geometry_json FROM gl_history WHERE project=$1 AND dataset=$2 AND feature_id=$3 AND valid_from<=$4 AND valid_to>$4 ORDER BY valid_from DESC LIMIT 1", &[&project, &dataset, &key, &revision])? {
+            if self.is_source_dataset(project, dataset)? {
+                return normalize_source_geometry(row).map(Some);
+            }
             return Ok(Some(row));
         }
         self.current_at(project, dataset, key, revision)
@@ -28,6 +41,15 @@ impl FeatureRepository for SqlTransaction {
 }
 
 impl SqlTransaction {
+    pub(super) fn is_source_dataset(&mut self, project: &str, dataset: &str) -> Result<bool> {
+        Ok(matches!(self.0.backend, Backend::Postgis(_))
+            && self
+                .dataset_exists(project, dataset)?
+                .ok_or_else(crate::missing)?
+                .get::<_, Option<String>>(3usize)?
+                .is_some())
+    }
+
     pub(super) fn current_at(
         &mut self,
         project: &str,
@@ -52,7 +74,7 @@ impl SqlTransaction {
         let geom = super::tables::quote(&source.table.geometry_column);
         let start: i64 = metadata.get(6usize)?;
         let properties = super::tables::source_properties("$5", "$6");
-        self.query_opt(&format!("SELECT {properties}::text,ST_AsGeoJSON(t.{geom},17,0) FROM {table} t LEFT JOIN gl_source_versions v ON v.project=$1 AND v.dataset=$2 AND v.feature_id=t.{id}::text COLLATE \"C\" WHERE t.{id}=(jsonb_populate_record(NULL::{table},jsonb_build_object($5::text,$3::text))).{id} AND coalesce(v.valid_from,$7::bigint)<=$4"), &[&project,&dataset,&key,&revision,&source.table.id_column,&source.table.geometry_column,&start])
+        self.query_opt(&format!("SELECT {properties}::text,ST_AsGeoJSON(t.{geom},17,0) FROM {table} t LEFT JOIN gl_source_versions v ON v.project=$1 AND v.dataset=$2 AND v.feature_id=t.{id}::text COLLATE \"C\" WHERE t.{id}=(jsonb_populate_record(NULL::{table},jsonb_build_object($5::text,$3::text))).{id} AND coalesce(v.valid_from,$7::bigint)<=$4"), &[&project,&dataset,&key,&revision,&source.table.id_column,&source.table.geometry_column,&start])?.map(normalize_source_geometry).transpose()
     }
 
     pub(super) fn current_start(&mut self, project: &str, dataset: &str, key: &str) -> Result<i64> {

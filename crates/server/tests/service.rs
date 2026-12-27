@@ -20,6 +20,12 @@ impl Drop for Server {
     }
 }
 fn start(dir: &std::path::Path) -> Result<Server, Box<dyn std::error::Error + Send + Sync>> {
+    start_with(dir, &[])
+}
+fn start_with(
+    dir: &std::path::Path,
+    options: &[&str],
+) -> Result<Server, Box<dyn std::error::Error + Send + Sync>> {
     common::database(&dir.join("geoledger.sqlite3"))?;
     let h = TcpListener::bind("127.0.0.1:0")?;
     let g = TcpListener::bind("127.0.0.1:0")?;
@@ -35,6 +41,7 @@ fn start(dir: &std::path::Path) -> Result<Server, Box<dyn std::error::Error + Se
             "--grpc",
             &grpc.to_string(),
         ])
+        .args(options)
         .env_remove("GL_STORAGE")
         .env_remove("GL_DATABASE_URL")
         .stdout(Stdio::null())
@@ -184,6 +191,215 @@ async fn default_service_rpc_http_twenty_writers_restart_and_authentication() ->
     let restarted = start(dir.path())?;
     let client = connect(&restarted, &token).await?;
     assert_eq!(client.project(&project).await?.head, 20);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn shutdown_waits_for_detached_writes_within_one_deadline() -> TestResult {
+    for release in [true, false] {
+        let dir = common::tempdir()?;
+        let timeout = if release { "5" } else { "1" };
+        let mut server = start_with(dir.path(), &["--shutdown-timeout-secs", timeout])?;
+        drop(connect(&server, common::KEY).await?);
+        let db = rusqlite::Connection::open(dir.path().join("geoledger.sqlite3"))?;
+        db.execute_batch("BEGIN IMMEDIATE")?;
+        let mut socket = TcpStream::connect(server.http)?;
+        let body = r#"{"name":"detached"}"#;
+        write!(
+            socket,
+            "POST /api/v1/create_project HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            common::KEY,
+            body.len()
+        )?;
+        let started = std::time::Instant::now();
+        while !http(server.http, "/metrics", Some(common::KEY), None)?
+            .1
+            .contains("geoledger_in_flight_requests 1\n")
+        {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "write never reached storage"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        drop(socket);
+        assert!(
+            Command::new("kill")
+                .arg("-TERM")
+                .arg(server.child.id().to_string())
+                .status()?
+                .success()
+        );
+        let sent = std::time::Instant::now();
+        if release {
+            while TcpStream::connect(server.http).is_ok() {
+                assert!(
+                    sent.elapsed() < Duration::from_secs(4),
+                    "listener still accepting"
+                );
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            assert!(server.child.try_wait()?.is_none());
+            db.execute_batch("ROLLBACK")?;
+        }
+        let status = loop {
+            if let Some(result) = server.child.try_wait()? {
+                break result;
+            }
+            assert!(
+                sent.elapsed() < Duration::from_secs(7),
+                "shutdown did not finish"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(status.success(), release, "{status}");
+        if !release {
+            assert!(sent.elapsed() >= Duration::from_secs(1));
+            db.execute_batch("ROLLBACK")?;
+        }
+        let count: i64 = db.query_row(
+            "SELECT count(*) FROM gl_projects WHERE name='detached'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, i64::from(release));
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn present_null_is_not_a_deletion() -> TestResult {
+    use geoledger_rpc::v1 as pb;
+    use prost::Message;
+    fn authorized<T>(
+        body: T,
+    ) -> Result<tonic::Request<T>, Box<dyn std::error::Error + Send + Sync>> {
+        let mut request = tonic::Request::new(body);
+        request
+            .metadata_mut()
+            .insert("authorization", format!("Bearer {}", common::KEY).parse()?);
+        Ok(request)
+    }
+    let dir = common::tempdir()?;
+    let server = start_with(
+        dir.path(),
+        &[
+            "--max-request-bytes",
+            "1024",
+            "--request-memory-bytes",
+            "1024",
+        ],
+    )?;
+    let client = connect(&server, common::KEY).await?;
+    let project = client.create_project("presence").await?.id;
+    let dataset = client
+        .create_dataset_with_dimension(&project, "points", "point", 2)
+        .await?
+        .id;
+    let workspace = client.create_workspace(&project).await?.info().id.clone();
+    let mut rpc =
+        pb::geo_ledger_client::GeoLedgerClient::connect(format!("http://{}", server.grpc)).await?;
+    let mut save = pb::SaveRequest {
+        project,
+        workspace,
+        expected_workspace_version: 0,
+        schema_edits: None,
+        edits: vec![pb::Edit {
+            dataset,
+            feature_id: "one".into(),
+            feature: Some(pb::Feature {
+                geojson: json!({"type":"Feature","id":"one","properties":{},"geometry":null})
+                    .to_string(),
+            }),
+        }],
+    };
+    assert_eq!(
+        rpc.save(authorized(save.clone())?)
+            .await?
+            .into_inner()
+            .version,
+        1
+    );
+    save.expected_workspace_version = 1;
+    save.edits[0].feature = Some(pb::Feature {
+        geojson: " null ".into(),
+    });
+    let bytes = save.encode_to_vec();
+    let chunks = tokio_stream::iter([pb::DataChunk {
+        total_bytes: bytes.len() as u64,
+        data: bytes,
+    }]);
+    let resolve = pb::ResolveRequest {
+        project: save.project.clone(),
+        workspace: save.workspace.clone(),
+        expected_workspace_version: 1,
+        expected_head: 1,
+        resolutions: save.edits.clone(),
+    };
+    for status in [
+        rpc.save(authorized(save.clone())?).await.err(),
+        rpc.save_stream(authorized(chunks)?).await.err(),
+        rpc.resolve(authorized(resolve.clone())?).await.err(),
+        rpc.rebase(authorized(resolve)?).await.err(),
+    ] {
+        assert_eq!(
+            status.ok_or("accepted a present null")?.code(),
+            tonic::Code::InvalidArgument
+        );
+    }
+    for (total_bytes, size, code, detail) in [
+        // The 1024-byte protobuf fits. The five-byte frame header exceeds the pool.
+        (1018, 1018, tonic::Code::ResourceExhausted, "busy"),
+        (
+            1024,
+            1024,
+            tonic::Code::ResourceExhausted,
+            "resource_exhausted",
+        ),
+        (
+            1025,
+            1,
+            tonic::Code::ResourceExhausted,
+            "resource_exhausted",
+        ),
+        (2, 1, tonic::Code::InvalidArgument, "invalid_argument"),
+    ] {
+        let chunk = pb::DataChunk {
+            total_bytes,
+            data: vec![0; size],
+        };
+        let status = rpc
+            .save_stream(authorized(tokio_stream::iter([chunk]))?)
+            .await
+            .err()
+            .ok_or("accepted invalid upload")?;
+        assert_eq!(status.code(), code, "{status}");
+        let envelope = pb::RpcStatus::decode(status.details())?;
+        let reason = pb::ErrorDetail::decode(
+            envelope
+                .details
+                .first()
+                .ok_or("missing upload error detail")?
+                .value
+                .as_slice(),
+        )?;
+        assert_eq!(reason.code, detail);
+    }
+    // A successful deletion at the original version proves all failures were atomic.
+    save.edits[0].feature = None;
+    let data = save.encode_to_vec();
+    let chunk = pb::DataChunk {
+        total_bytes: data.len() as u64,
+        data,
+    };
+    assert_eq!(
+        rpc.save_stream(authorized(tokio_stream::iter([chunk]))?)
+            .await?
+            .into_inner()
+            .version,
+        2
+    );
     Ok(())
 }
 

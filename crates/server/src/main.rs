@@ -325,9 +325,9 @@ fn server_limits(args: &Args) -> Result<(Limits, Duration), BoxError> {
 }
 
 async fn run(args: Args) -> Result<(), BoxError> {
+    let data_timeout = Duration::from_secs(args.data_timeout_secs.max(1));
     let data_app = || -> Result<Application, BoxError> {
-        Ok(application(&args, prepare_storage(&args)?)
-            .with_timeout(Duration::from_secs(args.data_timeout_secs.max(1))))
+        Ok(application(&args, prepare_storage(&args)?).with_timeout(data_timeout))
     };
     match &args.command {
         Some(Command::Probe { url }) => return probe(&args, url.clone()).await,
@@ -339,18 +339,13 @@ async fn run(args: Args) -> Result<(), BoxError> {
             return data::verify(data_app()?, input.clone(), *file_only).await;
         }
         Some(Command::Backup { output }) => {
-            return data::backup(data_app()?, output.clone()).await;
+            return data::backup(data_app()?, output.clone(), data_timeout).await;
         }
         Some(Command::Restore { input }) => {
             let Storage::Sqlite(target) = prepare_storage(&args)? else {
                 return Err("restore installs SQLite backups; restore PostgreSQL with pg_restore or `import`".into());
             };
-            return data::restore(
-                input.clone(),
-                target,
-                Duration::from_secs(args.data_timeout_secs.max(1)),
-            )
-            .await;
+            return data::restore(input.clone(), target, data_timeout).await;
         }
         None => {}
     }
@@ -413,7 +408,7 @@ async fn run(args: Args) -> Result<(), BoxError> {
     let (stop, rx) = tokio::sync::watch::channel(false);
     let mut http_stop = rx.clone();
     let mut grpc_stop = rx.clone();
-    if let Some(listener) = health {
+    let health_task = health.map(|listener| {
         let mut health_stop = rx;
         let router = geoledger_server::health_router(service.clone());
         tokio::spawn(async move {
@@ -426,8 +421,8 @@ async fn run(args: Args) -> Result<(), BoxError> {
             {
                 tracing::warn!(%error, "health listener stopped");
             }
-        });
-    }
+        })
+    });
     let draining = service.clone();
     let router = geoledger_server::router(service.clone())
         .into_make_service_with_connect_info::<geoledger_server::tls::PeerAddr>();
@@ -488,17 +483,9 @@ async fn run(args: Args) -> Result<(), BoxError> {
         }
     });
     let deadline = Duration::from_secs(args.shutdown_timeout_secs);
-    tokio::select! {
-        result = &mut h => {
-            let _ = stop.send(true);
-            result??;
-            bounded(deadline, async { Ok(g.await??) }).await?;
-        }
-        result = &mut g => {
-            let _ = stop.send(true);
-            result??;
-            bounded(deadline, async { Ok(h.await??) }).await?;
-        }
+    let (http_done, grpc_done) = tokio::select! {
+        result = &mut h => (Some(result), None),
+        result = &mut g => (None, Some(result)),
         _ = shutdown() => {
             draining.start_draining();
             health_reporter
@@ -509,19 +496,32 @@ async fn run(args: Args) -> Result<(), BoxError> {
                 tokio::time::sleep(Duration::from_secs(args.shutdown_drain_secs)).await;
             }
             tracing::info!(timeout_secs = args.shutdown_timeout_secs, "draining requests");
-            let _ = stop.send(true);
-            bounded(deadline, async {
-                h.await??;
-                g.await??;
-                Ok(())
-            })
-            .await?;
+            (None, None)
         }
-    }
+    };
+    let _ = stop.send(true);
+    bounded(deadline, async {
+        let http = match http_done {
+            Some(result) => result,
+            None => h.await,
+        };
+        let grpc = match grpc_done {
+            Some(result) => result,
+            None => g.await,
+        };
+        if let Some(task) = health_task {
+            task.await?;
+        }
+        draining.wait_for_idle().await;
+        http??;
+        grpc??;
+        Ok(())
+    })
+    .await?;
     tracing::info!("shutdown complete");
     Ok(())
 }
-/// Wait for listeners to finish, giving up after the shutdown deadline.
+/// Listeners and detached operations share a single shutdown deadline.
 async fn bounded(
     deadline: Duration,
     work: impl std::future::Future<Output = Result<(), BoxError>>,

@@ -7,7 +7,6 @@ import math
 import os
 from pathlib import Path
 import time
-import urllib.error
 import urllib.request
 import uuid
 
@@ -25,6 +24,38 @@ def statistics(samples, limit):
     summary = {op: {'count': len(v), 'p95_ms': percentile(v, .95), 'p99_ms': percentile(v, .99), 'max_ms': max(v)} for op, v in samples.items()}
     passed = not failed_latency_gates(summary, limit)
     return summary, passed
+
+
+def verify_stage(call, dataset, features, action, receipt):
+    revision = receipt.get('revision')
+    if (receipt.get('status') != 'published' or receipt.get('changes') != len(features)
+            or type(revision) is not int or revision <= 0):
+        raise RuntimeError('incomplete publication receipt')
+    # The UUID prefix isolates this worker's rows. Read outside the timed stage
+    # at the receipt revision, even if another writer has already advanced HEAD.
+    prefix = features[0]['id'].rsplit('-', 1)[0] + '-'
+    expected = {} if action == 'delete' else {row['id']: row for row in features}
+    after = prefix
+    while True:
+        page = call('features', {'dataset': dataset, 'revision': revision, 'after': after, 'limit': 100})
+        if page['revision'] != revision:
+            raise RuntimeError('readback revision mismatch')
+        for row in page['features']:
+            if not row['id'].startswith(prefix):
+                if expected:
+                    raise RuntimeError('missing published features')
+                return
+            target = expected.pop(row['id'], None)
+            if target is None or any(row[key] != target[key] for key in ('properties', 'geometry')):
+                raise RuntimeError('readback mismatch')
+        cursor = page.get('next_after')
+        if not cursor:
+            break
+        if cursor <= after or not page['features'] or cursor != page['features'][-1]['id']:
+            raise RuntimeError('invalid readback cursor')
+        after = cursor
+    if expected:
+        raise RuntimeError('missing published features')
 
 
 def main():
@@ -45,16 +76,12 @@ def main():
     deadline=time.monotonic()+a.seconds
     def worker(index):
         timings={}; errors=[]; cycles=0
-        def call(op,body,missing=False):
+        def call(op,body):
             body['project']=manifest['project']
             route = 'publish' if op == 'replay' else op
             req=urllib.request.Request(base+'/api/v1/'+route,data=json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
             started=time.monotonic()
-            try:
-                with urllib.request.urlopen(req,timeout=30) as r:result=json.load(r)
-            except urllib.error.HTTPError as error:
-                if not missing or error.code!=404: raise
-                result=None
+            with urllib.request.urlopen(req,timeout=30) as r:result=json.load(r)
             elapsed=(time.monotonic()-started)*1000
             timings.setdefault(op,[]).append(elapsed)
             if op in ('save','publish','replay'): timings.setdefault(f'{action}/{count}/{op}',[]).append(elapsed)
@@ -80,12 +107,7 @@ def main():
                     timings.setdefault(f'{action}/{count}/total',[]).append((time.monotonic()-stage_started)*1000)
                     if call('replay', request) != receipt:
                         raise RuntimeError('publication replay mismatch')
-                    actual=call('features',{'dataset':manifest['dataset'],'feature_id':features[0]['id']},missing=action=='delete')
-                    if action == 'delete':
-                        if actual is not None:
-                            raise RuntimeError('deleted feature remains')
-                    elif actual['properties'] != features[0]['properties'] or actual['geometry'] != features[0]['geometry']:
-                        raise RuntimeError('readback mismatch')
+                    verify_stage(call, manifest['dataset'], features, action, receipt)
                 cycles+=1
         except Exception as error: errors.append(type(error).__name__+': '+str(error))
         return timings,errors,cycles

@@ -24,7 +24,7 @@ def check(files: dict[str, str]) -> None:
     release, hub, images, ci = (jobs(files[n]) for n in ('release.yml', 'dockerhub.yml', 'secure-images.yml', 'ci.yml'))
     # A declared dependency is not a gate when the dependent job overrides
     # failure propagation, or a required quality job is allowed to be skipped.
-    for graph, names in ((release, ('quality', 'credentials', 'binaries', 'images', 'github-release', 'sdks', 'complete')),
+    for graph, names in ((release, ('quality', 'credentials', 'verify', 'binaries', 'images', 'github-release', 'sdks', 'complete')),
                          (hub, ('quality', 'images')),
                          (images, ('build-scan', 'merge-scan', 'verify-receipt', 'publish')),
                          (ci, ('source', 'linux', 'web', 'msrv', 'windows', 'supply-chain', 'postgis-release'))):
@@ -61,7 +61,9 @@ def check(files: dict[str, str]) -> None:
     if any('credentials' not in needs(release[name]) for name in ('binaries', 'images')):
         raise ValueError('publishing requires SDK credential preflight')
     sdk_steps = release['sdks'].replace("      - name: Python client (PyPI trusted publishing)\n        if: steps.python-packages.outputs.pending == 'true'\n", "      - name: Python client (PyPI trusted publishing)\n")
-    for required in ('release-resume.py pypi', 'release-resume.py npm', 'release-resume.py go', '--sdk-consumer'):
+    for required in ('release-resume.py pypi', 'release-resume.py npm', 'release-resume.py go', '--sdk-consumer',
+                     'GOWORK=off', 'module=github.com/mapseekai/geoledger/sdk/go',
+                     'go get "$module@v$VERSION"', 'go build -mod=readonly -o go-smoke .'):
         if required not in release['sdks']:
             raise ValueError('SDK retry verification and installed-package acceptance are required')
     if re.search(r'^        if:', sdk_steps, re.M):
@@ -294,6 +296,11 @@ def check_tag_release(files: dict[str, str]) -> None:
     for name in ('quality', 'credentials', 'verify'):
         if needs(graph[name]):
             raise ValueError('tag release preflight must run directly')
+    steps = re.split(r'^      - ', graph['verify'], flags=re.M)
+    if not any('        run: python3 scripts/release-resume.py check-go' in step.splitlines()
+               and '          GH_TOKEN: ${{ github.token }}' in step.splitlines()
+               and not re.search(r'^        if:', step, re.M) for step in steps):
+        raise ValueError('complete releases must check the Go module tag before publishing')
 
 
 def check_node_lock(lock: dict, recipe: str) -> None:

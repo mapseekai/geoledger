@@ -46,7 +46,7 @@ cd geoledger
 | 仓库检查 | Python 3.11+、Bash、rustfmt、Clippy；浏览器验证使用 Python Playwright 和可启用沙箱的 Chromium/Chrome。 |
 | 容器运行 | Docker、Docker Compose，以及用于生成会话密钥的 OpenSSL。 |
 
-Linux、macOS 和 Windows 的准备步骤见[快速开始](docs/getting-started.md#环境准备)。Rust 使用 `Cargo.lock`，Web 与 TypeScript SDK 使用各自的 `package-lock.json`；对应安装命令为 `cargo --locked` 与 `npm ci`。
+Linux、macOS 和 Windows 的准备步骤见[快速开始](docs/getting-started.md#环境准备)。在仓库根目录运行 `cargo build --locked --bins`，使用 `Cargo.lock` 构建服务端和 CLI。在 Web 与 TypeScript SDK 各自的目录运行 `npm ci`，按各自的 `package-lock.json` 安装依赖。
 
 ## 主要配置
 

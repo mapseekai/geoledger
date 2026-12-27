@@ -170,7 +170,23 @@ async fn login_rate_limit_and_duplicate_headers() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
+async fn assert_password_limited(router: &axum::Router, name: &str, password: &str) -> TestResult {
+    let (status, result) = call(
+        router,
+        "login_password",
+        None,
+        json!({"username":name,"password":password}),
+    )
+    .await?;
+    assert_eq!(status, 429);
+    assert_eq!(
+        result["error"]["message"],
+        "authentication rate limit exceeded"
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn password_limits_normalize_names_and_isolate_accounts_at_one_peer() -> TestResult {
     let dir = common::tempdir()?;
     let path = dir.path().join("password-peer.db");
@@ -195,6 +211,7 @@ async fn password_limits_normalize_names_and_isolate_accounts_at_one_peer() -> T
     )?;
     drop(db);
     let router = geoledger_server::router(Service::new(app));
+    let start = tokio::time::Instant::now();
     // Existing and nonexistent accounts follow the same normalization and failure budget.
     for name in ["admin", "absent"] {
         let variants = [
@@ -202,8 +219,7 @@ async fn password_limits_normalize_names_and_isolate_accounts_at_one_peer() -> T
             name.to_ascii_uppercase(),
             format!(" \t{name}\n"),
         ];
-        let mut failures = 0;
-        for index in 0..20 {
+        for index in 0..10 {
             let (status, result) = call(
                 &router,
                 "login_password",
@@ -211,28 +227,15 @@ async fn password_limits_normalize_names_and_isolate_accounts_at_one_peer() -> T
                 json!({"username": variants[index % 3], "password":"wrong"}),
             )
             .await?;
-            if status == 429 {
-                break;
-            }
             assert_eq!(status, 401);
             assert_eq!(result["error"]["message"], "authentication failed");
-            failures += 1;
         }
-        assert!((10..20).contains(&failures));
+        assert_password_limited(&router, name, "wrong").await?;
         for variant in &variants {
-            assert_eq!(
-                call(
-                    &router,
-                    "login_password",
-                    None,
-                    json!({"username":variant,"password":INITIAL})
-                )
-                .await?
-                .0,
-                429
-            );
+            assert_password_limited(&router, variant, INITIAL).await?;
         }
     }
+    assert_eq!(tokio::time::Instant::now(), start);
     for index in 0..20 {
         assert_eq!(
             call(
@@ -258,6 +261,37 @@ async fn password_limits_normalize_names_and_isolate_accounts_at_one_peer() -> T
             200
         );
     }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn password_limit_refills_one_attempt_after_five_seconds() -> TestResult {
+    use std::time::Duration;
+    use tokio::time::advance;
+
+    let dir = common::tempdir()?;
+    let app = Application::new(Storage::Sqlite(dir.path().join("password-refill.db")));
+    app.initialize()?;
+    app.bootstrap_admin("admin", INITIAL)?;
+    let router = geoledger_server::router(Service::new(app));
+    let attempt = || {
+        call(
+            &router,
+            "login_password",
+            None,
+            json!({"username":"admin","password":"wrong"}),
+        )
+    };
+    let start = tokio::time::Instant::now();
+    for _ in 0..10 {
+        assert_eq!(attempt().await?.0, 401);
+    }
+    advance(Duration::from_millis(4999)).await;
+    assert_password_limited(&router, "admin", "wrong").await?;
+    advance(Duration::from_millis(1)).await;
+    assert_eq!(attempt().await?.0, 401);
+    assert_password_limited(&router, "admin", "wrong").await?;
+    assert_eq!(start.elapsed(), Duration::from_secs(5));
     Ok(())
 }
 
