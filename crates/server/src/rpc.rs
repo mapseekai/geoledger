@@ -210,7 +210,11 @@ fn input(mut value: Value) -> Result<Value> {
                 for item in items {
                     if !item["feature"].is_null() {
                         let s = item["feature"]["geojson"].as_str().ok_or_else(bad)?;
-                        item["feature"] = geoledger_engine::parse_json(s.as_bytes())?;
+                        let feature = geoledger_engine::parse_json(s.as_bytes())?;
+                        if feature.is_null() {
+                            return Err(bad());
+                        }
+                        item["feature"] = feature;
                     }
                 }
             }
@@ -323,17 +327,17 @@ impl Service {
         let lease = request.extensions().get::<resources::ByteLease>().cloned();
         let result: Result<O> = self.handle(&mut call, request).await;
         let response = self.finish(&call, result).map_err(status)?;
-        if response.encoded_len() > self.limits.max_response_bytes {
+        let encoded_len = response.encoded_len();
+        if encoded_len > self.limits.max_response_bytes {
             return Err(status(
                 Error::new(413, "response exceeds byte budget; reduce page size")
                     .with_request_id(&call.request_id),
             ));
         }
         if let Some(lease) = lease {
-            lease
-                .grow(response.encoded_len().saturating_add(5))
-                .map_err(status)?;
-            lease.shrink(response.encoded_len().saturating_add(5));
+            let frame_len = encoded_len.saturating_add(5);
+            lease.grow(frame_len).map_err(status)?;
+            lease.shrink(frame_len);
         }
         Ok(with_id(Response::new(response), &call.request_id))
     }
@@ -407,10 +411,25 @@ impl pb::geo_ledger_server::GeoLedger for Service {
                 tokio::time::timeout(timeout.saturating_sub(call.started.elapsed()), async {
                     let mut bytes = Vec::new();
                     let mut total = None;
-                    while let Some(chunk) = stream
-                        .message()
-                        .await
-                        .map_err(|_| Error::new(400, "upload interrupted"))?
+                    while let Some(chunk) =
+                        stream.message().await.map_err(|error| match error.code() {
+                            Code::ResourceExhausted
+                                if error.message() == resources::RECEIVE_BUSY =>
+                            {
+                                Error::new(429, resources::RECEIVE_BUSY)
+                            }
+                            Code::ResourceExhausted | Code::OutOfRange => {
+                                Error::new(413, "upload exceeds request byte budget")
+                            }
+                            Code::DeadlineExceeded => Error::new(408, "upload timeout"),
+                            Code::Cancelled => {
+                                let mut cancelled = Error::new(409, "upload cancelled");
+                                cancelled.body["error"]["code"] = json!("cancelled");
+                                cancelled
+                            }
+                            Code::Unavailable => Error::new(503, "upload interrupted"),
+                            _ => Error::new(400, "invalid upload frame"),
+                        })?
                     {
                         if total.is_none() {
                             if chunk.total_bytes > self.limits.max_request_bytes as u64 {
@@ -464,15 +483,17 @@ impl pb::geo_ledger_server::GeoLedger for Service {
         // Run one Application query so all chunks describe the same snapshot.
         let response: Response<pb::FeaturesReply> = self.call(request, "features").await?;
         let (metadata, value, extensions) = response.into_parts();
-        if value.encoded_len() > self.limits.max_response_bytes {
-            return Err(status(Error::new(
-                413,
-                "response exceeds byte budget; reduce page size",
-            )));
-        }
-        lease.grow(value.encoded_len()).map_err(status)?;
+        // call already checked the limit and reserved the encoded response on this lease.
         let bytes = value.encode_to_vec();
         lease.shrink(bytes.len());
+        // Tonic also bounds each DataChunk. Allow for two tags, the length
+        // of up to 64 KiB of data and the u32-bounded total on the first chunk.
+        const CHUNK_OVERHEAD: usize = 2 + 3 + 5;
+        let chunk_size = self
+            .limits
+            .max_response_bytes
+            .saturating_sub(CHUNK_OVERHEAD)
+            .clamp(1, 64 * 1024);
         let mut bytes = Some(bytes);
         let mut lease = Some(lease);
         let mut offset = 0;
@@ -485,7 +506,7 @@ impl pb::geo_ledger_server::GeoLedger for Service {
                 return None;
             }
             let _lease = &lease;
-            let end = offset.saturating_add(64 * 1024).min(source.len());
+            let end = offset.saturating_add(chunk_size).min(source.len());
             let chunk = pb::DataChunk {
                 data: source[offset..end].to_vec(),
                 total_bytes: if emitted { 0 } else { source.len() as u64 },

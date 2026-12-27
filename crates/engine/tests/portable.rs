@@ -418,6 +418,22 @@ fn damaged_exports_are_rejected_without_partial_writes() -> TestResult {
 }
 
 #[test]
+fn failed_backup_removes_reserved_file_and_preserves_error() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("empty.sqlite3");
+    std::fs::File::create(&source)?;
+    let target = dir.path().join("backup.sqlite3");
+    let app = Application::new(Storage::Sqlite(source));
+    let error = app
+        .backup(&target)
+        .err()
+        .ok_or("empty database was backed up")?;
+    assert_eq!(error.status, 404);
+    assert!(!target.try_exists()?);
+    Ok(())
+}
+
+#[test]
 fn sqlite_online_backup_is_consistent_and_verified() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("live.sqlite3");

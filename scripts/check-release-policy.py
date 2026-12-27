@@ -24,12 +24,14 @@ def check(files: dict[str, str]) -> None:
     release, hub, images, ci = (jobs(files[n]) for n in ('release.yml', 'dockerhub.yml', 'secure-images.yml', 'ci.yml'))
     # A declared dependency is not a gate when the dependent job overrides
     # failure propagation, or a required quality job is allowed to be skipped.
-    for graph, names in ((release, ('quality', 'credentials', 'binaries', 'images', 'github-release', 'sdks', 'complete')),
+    for graph, names in ((release, ('quality', 'credentials', 'verify', 'binaries', 'images', 'github-release', 'sdks', 'complete')),
                          (hub, ('quality', 'images')),
-                         (images, ('build-scan', 'merge-scan', 'publish')),
+                         (images, ('build-scan', 'merge-scan', 'verify-receipt', 'publish')),
                          (ci, ('source', 'linux', 'web', 'msrv', 'windows', 'supply-chain', 'postgis-release'))):
         for name in names:
-            if re.search(r'^    if:', graph[name], re.M):
+            conditions = re.findall(r'^    if:.*$', graph[name], re.M)
+            expected = ['    if: success() && inputs.publish_images'] if graph is images and name == 'publish' else []
+            if conditions != expected:
                 raise ValueError(f'{name} must not override required-job execution conditions')
             if re.search(r'^\s+continue-on-error:\s*(?!false(?:\s|$))\S+', graph[name], re.M):
                 raise ValueError(f'{name} must propagate failures')
@@ -59,13 +61,44 @@ def check(files: dict[str, str]) -> None:
     if any('credentials' not in needs(release[name]) for name in ('binaries', 'images')):
         raise ValueError('publishing requires SDK credential preflight')
     sdk_steps = release['sdks'].replace("      - name: Python client (PyPI trusted publishing)\n        if: steps.python-packages.outputs.pending == 'true'\n", "      - name: Python client (PyPI trusted publishing)\n")
-    for required in ('release-resume.py pypi', 'release-resume.py npm', 'release-resume.py go', '--sdk-consumer'):
+    for required in ('release-resume.py pypi', 'release-resume.py npm', 'release-resume.py go', '--sdk-consumer',
+                     'GOWORK=off', 'module=github.com/mapseekai/geoledger/sdk/go',
+                     'go get "$module@v$VERSION"', 'go build -mod=readonly -o go-smoke .'):
         if required not in release['sdks']:
             raise ValueError('SDK retry verification and installed-package acceptance are required')
     if re.search(r'^        if:', sdk_steps, re.M):
         raise ValueError('SDK publication cannot silently skip a deliverable')
-    if needs(images['merge-scan']) != {'build-scan'} or needs(images['publish']) != {'merge-scan'}:
+    if (needs(images['merge-scan']) != {'build-scan'}
+            or needs(images['verify-receipt']) != {'merge-scan'}
+            or needs(images['publish']) != {'merge-scan', 'verify-receipt'}):
         raise ValueError('registry writes must wait for all build/scan matrix entries')
+    header = files['secure-images.yml'].split('\njobs:\n', 1)[0]
+    if not header.endswith('\npermissions:\n  contents: read'):
+        raise ValueError('image workflow must default to read-only permissions')
+    if not re.search(r'^      publish_images:\n(?:        description: .*\n)?        type: boolean\n        default: false$',
+                     header, re.M):
+        raise ValueError('image publication must default to disabled')
+    release_callers = {'release.yml', 'dockerhub.yml', 'source-docker-release.yml'}
+    for filename, workflow in files.items():
+        if filename == 'secure-images.yml':
+            continue
+        if filename in release_callers:
+            images_job = jobs(workflow)['images']
+            if '      publish_images: true' not in images_job.splitlines():
+                raise ValueError('release workflows must explicitly request image publication')
+            workflow = workflow.replace('      publish_images: true\n', '', 1)
+        for line in workflow.splitlines():
+            setting = line.partition('#')[0].strip()
+            if not re.search(r'''\bpublish_images['"]?\s*:''', setting):
+                continue
+            if not re.fullmatch(r'''(['"]?)publish_images\1\s*:\s+false''', setting):
+                raise ValueError(f'{filename}: only release image jobs may request publication')
+    if set(images) != {'build-scan', 'merge-scan', 'verify-receipt', 'publish'}:
+        raise ValueError('unexpected image workflow jobs')
+    for name in ('build-scan', 'merge-scan', 'verify-receipt'):
+        if re.search(r'\bwrite\s*$|secrets\.|login-action|image-gate\.py publish|cosign sign', images[name], re.M):
+            raise ValueError('registry access must stay in the opt-in publish job')
+    check_receipt_handoff(files, images)
     if re.search(r'push:\s*true', files['secure-images.yml']):
         raise ValueError('build must not push before the scan')
     for required in ('image-gate.py scan', 'platforms: linux/${{ matrix.arch }}', 'push: false', 'org.opencontainers.image.revision=${{ inputs.source_sha }}'):
@@ -226,6 +259,32 @@ def check_signature_identity(text: str) -> None:
         raise ValueError('signature must use the exact reusable signer identity and GitHub issuer')
 
 
+def check_receipt_handoff(files: dict[str, str], images: dict[str, str]) -> None:
+    workflow = files['verify-image-receipt.yml']
+    if (set(jobs(workflow)) != {'verify'}
+            or re.search(r'\bwrite\b|\bsecrets\.|login-action|image-gate\.py (scan|publish)|^\s+(if|continue-on-error):', workflow, re.M)):
+        raise ValueError('receipt verification must be read-only and unconditional')
+    for marker in ('uses: ./.github/workflows/verify-image-receipt.yml',
+                   'source_sha: ${{ inputs.source_sha }}',
+                   'root: ${{ needs.merge-scan.outputs.root }}',
+                   'receipt: ${{ needs.merge-scan.outputs.receipt }}'):
+        if marker not in images['verify-receipt']:
+            raise ValueError('missing receipt handoff: ' + marker)
+    publisher = images['publish']
+    for marker in ('EXPECTED_ROOT: ${{ needs.merge-scan.outputs.root }}',
+                   'EXPECTED_RECEIPT: ${{ needs.merge-scan.outputs.receipt }}'):
+        if marker not in publisher:
+            raise ValueError('publisher must bind both handoff digests')
+    for job in (jobs(workflow)['verify'], publisher):
+        checks = ('test "sha256:${receipt%% *}" = "$EXPECTED_RECEIPT"',
+                  '''test "$(jq -er '.root' "$reports/gate.json")" = "$EXPECTED_ROOT"''',
+                  'scripts/image-gate.py verify', '--kind "combined"')
+        steps = re.split(r'^      - ', job.split('uses: docker/login-action', 1)[0], flags=re.M)
+        if not any(all(check in step for check in checks) and not re.search(r'^\s*if:', step, re.M)
+                   for step in steps):
+            raise ValueError('receipt and OCI root must be verified before registry login')
+
+
 def check_tag_release(files: dict[str, str]) -> None:
     text = files['release.yml']
     triggers = text.split('\non:\n', 1)[1].split('\npermissions:', 1)[0]
@@ -237,6 +296,11 @@ def check_tag_release(files: dict[str, str]) -> None:
     for name in ('quality', 'credentials', 'verify'):
         if needs(graph[name]):
             raise ValueError('tag release preflight must run directly')
+    steps = re.split(r'^      - ', graph['verify'], flags=re.M)
+    if not any('        run: python3 scripts/release-resume.py check-go' in step.splitlines()
+               and '          GH_TOKEN: ${{ github.token }}' in step.splitlines()
+               and not re.search(r'^        if:', step, re.M) for step in steps):
+        raise ValueError('complete releases must check the Go module tag before publishing')
 
 
 def check_node_lock(lock: dict, recipe: str) -> None:
@@ -273,7 +337,7 @@ def check_node_lock(lock: dict, recipe: str) -> None:
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
     workflow = root / '.github/workflows'
-    check({p.name: p.read_text() for p in workflow.glob('*.yml')})
+    check({p.name: p.read_text() for p in workflow.iterdir() if p.suffix in {'.yml', '.yaml'}})
     for path in (root / 'Dockerfile',):
         check_bases(path.read_text())
     import json

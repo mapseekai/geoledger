@@ -1,7 +1,12 @@
 # syntax=docker/dockerfile:1
 # Both services share musl; retain APK inventories for native dependency scans.
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS alpine-packages
+COPY scripts/alpine-packages.sh /packages/install.sh
+RUN --mount=type=tmpfs,target=/keys sh /packages/install.sh prepare
+
 FROM rust:1.100-alpine3.24@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS server-build
-RUN apk upgrade --no-cache && apk add --no-cache build-base cmake pkgconf openssl-dev protobuf-dev protobuf libspatialite 'brotli-libs>=1.2.1-r0'
+COPY --from=alpine-packages /packages /packages
+RUN sh /packages/install.sh install build-base cmake pkgconf openssl-dev protobuf-dev protobuf libspatialite 'brotli-libs>=1.2.1-r0'
 # Dynamic CRT is required for SpatiaLite extension loading.
 ENV CARGO_BUILD_JOBS=2 RUSTFLAGS="-C target-feature=-crt-static" GL_SPATIALITE_EXTENSION=/usr/lib/mod_spatialite.so.8
 WORKDIR /src
@@ -72,7 +77,8 @@ COPY --from=console-build /output /output
 # A standalone lock avoids scanner workspace-resolution gaps in build images.
 COPY Cargo.lock /usr/share/geoledger/Cargo.lock
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
-RUN apk upgrade --no-cache && apk add --no-cache ca-certificates libssl3 libcrypto3 libgcc libstdc++ libspatialite tini 'brotli-libs>=1.2.1-r0' && \
+RUN --mount=from=build,source=/packages,target=/packages \
+    sh /packages/install.sh install ca-certificates libssl3 libcrypto3 libgcc libstdc++ libspatialite tini 'brotli-libs>=1.2.1-r0' && \
     addgroup -g 10001 geoledger && adduser -D -u 10001 -G geoledger geoledger && \
     mkdir /data && chown 10001:10001 /data
 COPY --from=node-runtime /usr/local/bin/node /nodejs/bin/node

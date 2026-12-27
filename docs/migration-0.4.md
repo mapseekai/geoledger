@@ -1,4 +1,4 @@
-# 升级到 0.4.0-alpha.1
+# 升级到 0.4.0
 
 [项目概览](../README.md) · [API 契约](api.md) · [存储扩展](storage.md) · [发布流程](release.md)
 

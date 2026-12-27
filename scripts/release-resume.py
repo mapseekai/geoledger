@@ -25,7 +25,10 @@ def gh(path):
         if '(HTTP 404)' in result.stderr:
             return None
         raise RuntimeError(f'GitHub request failed: {path}')
-    return json.loads(result.stdout)
+    data = json.loads(result.stdout)
+    if data is None:
+        raise ValueError(f'Unexpected null response from GitHub: {path}')
+    return data
 
 
 def fetch(url, optional=False):
@@ -132,22 +135,31 @@ def tag_sha(repo, tag):
     ref = gh(f'repos/{repo}/git/ref/tags/{tag}')
     if ref is None:
         return None
+    if ref['ref'] != 'refs/tags/' + tag:
+        raise ValueError('unexpected tag reference')
     obj = ref['object']
     for _ in range(8):
+        sha = obj['sha']
+        if not isinstance(sha, str) or not re.fullmatch(r'[0-9a-f]{40}', sha):
+            raise ValueError('invalid tag object SHA')
         if obj['type'] == 'commit':
-            return obj['sha']
+            return sha
         if obj['type'] != 'tag':
             break
-        obj = gh(f'repos/{repo}/git/tags/{obj["sha"]}')['object']
+        obj = gh(f'repos/{repo}/git/tags/{sha}')['object']
     raise ValueError('tag does not resolve to a commit')
 
 
-def go(repo, tag, sha):
+def check_go_tag(repo, tag, sha):
     actual = tag_sha(repo, 'sdk/go/' + tag)
-    if actual is None:
-        run('gh', 'api', f'repos/{repo}/git/refs', '-f', 'ref=refs/tags/sdk/go/' + tag, '-f', 'sha=' + sha)
-    elif actual != sha:
+    if actual is not None and actual != sha:
         raise ValueError('existing Go tag points to a different commit')
+    return actual
+
+
+def go(repo, tag, sha):
+    if check_go_tag(repo, tag, sha) is None:
+        run('gh', 'api', f'repos/{repo}/git/refs', '-f', 'ref=refs/tags/sdk/go/' + tag, '-f', 'sha=' + sha)
 
 
 def find_release(repo, tag):
@@ -197,7 +209,7 @@ def release(repo, tag, sha, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('kind', choices=['release', 'go', 'npm', 'pypi'])
+    parser.add_argument('kind', choices=['release', 'check-go', 'go', 'npm', 'pypi'])
     parser.add_argument('--path', type=Path)
     args = parser.parse_args()
     tag = os.environ['GITHUB_REF_NAME']
@@ -206,6 +218,8 @@ def main():
     elif args.kind == 'pypi':
         version = tag[1:].replace('-alpha.', 'a').replace('-beta.', 'b').replace('-rc.', 'rc')
         pypi(args.path, version)
+    elif args.kind == 'check-go':
+        check_go_tag(os.environ['GITHUB_REPOSITORY'], tag, os.environ['GITHUB_SHA'])
     elif args.kind == 'go':
         go(os.environ['GITHUB_REPOSITORY'], tag, os.environ['GITHUB_SHA'])
     else:

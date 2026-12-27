@@ -57,11 +57,7 @@ pub(crate) async fn export(app: Application, output: PathBuf) -> Result<(), BoxE
                 file.sync_all()?;
                 Ok(s)
             });
-        if result.is_err() {
-            // Never leave a partial export that looks complete.
-            let _ = std::fs::remove_file(&output);
-        }
-        result
+        super::finish_file(&output, "export", result)
     })
     .await??;
     print(&summary, to_stdout)
@@ -120,10 +116,24 @@ pub(crate) async fn verify(
     }
 }
 
-pub(crate) async fn backup(app: Application, output: PathBuf) -> Result<(), BoxError> {
+fn remaining(timeout: Duration, elapsed: Duration) -> Result<Duration, BoxError> {
+    timeout
+        .checked_sub(elapsed)
+        .filter(|left| !left.is_zero())
+        .ok_or_else(|| "backup deadline exceeded".into())
+}
+
+pub(crate) async fn backup(
+    app: Application,
+    output: PathBuf,
+    timeout: Duration,
+) -> Result<(), BoxError> {
+    let started = std::time::Instant::now();
     let summary = tokio::task::spawn_blocking(move || -> Result<DataSummary, BoxError> {
-        app.backup(&output)?;
-        let copy = Application::new(geoledger_engine::Storage::Sqlite(output.clone()));
+        app.with_timeout(remaining(timeout, started.elapsed())?)
+            .backup(&output)?;
+        let copy = Application::new(geoledger_engine::Storage::Sqlite(output))
+            .with_timeout(remaining(timeout, started.elapsed())?);
         Ok(copy.data_summary()?)
     })
     .await??;
@@ -182,4 +192,22 @@ pub(crate) async fn restore(
     })
     .await??;
     print(&summary, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remaining;
+    use std::time::Duration;
+
+    #[test]
+    fn summary_uses_only_the_unspent_backup_budget() -> Result<(), super::BoxError> {
+        let budget = Duration::from_secs(120);
+        assert_eq!(
+            remaining(budget, Duration::from_secs(50))?,
+            Duration::from_secs(70)
+        );
+        assert!(remaining(budget, budget).is_err());
+        assert!(remaining(Duration::from_secs(1), Duration::from_secs(2)).is_err());
+        Ok(())
+    }
 }

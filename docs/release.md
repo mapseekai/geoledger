@@ -8,9 +8,17 @@
 
 容器构建与运行基础镜像使用固定 digest；构建工具来源、SHA256 与版本由 `.security` 锁文件管理。AMD64 与 ARM64 分别在 `ubuntu-24.04`、`ubuntu-24.04-arm` 原生 runner 构建，不使用 QEMU 编译。每个架构的构建阶段与运行阶段分别扫描；合并时保留原始 image、SBOM 和 provenance blobs，再对完整双架构索引扫描并验收。Rust 扫描清单按包名和版本逐项覆盖服务的 `Cargo.lock`。构建阶段还要校验系统包、pnpm 及其内置的 `tar`、pnpm 原生依赖清单和 TypeScript 编译器。发布直接复制通过检查的 OCI blobs，核验 digest 后签名。Windows 原生依赖按校验和安装并运行真实存储启动测试。
 
+## 独立核验已有镜像凭据
+
+在 Actions 选择 [Verify existing image receipt](../.github/workflows/verify-image-receipt.yml)，选择与制品源码一致的分支或标签，填写原运行编号 `run_id`、双架构 OCI 索引摘要 `root` 和原始 `gate.json` 文件摘要 `receipt`。两个摘要都采用 `sha256:` 加 64 位小写十六进制，取自可信原运行中上传前记录的值。核对来源后再使用，不要从待验下载包中自行生成预期值。
+
+入口仅读取同仓库 `checked-oci-geoledger` 制品，校验索引、清单、配置、层、源码、双架构报告和既有策略。原制品保留一天，凭据有效期为创建后 24 小时。缺失、过期或摘要不符均会失败。单架构功能验收日志不能替代该制品。手动核验不会生成新报告、登录镜像仓库或触发发布。
+
+正式发布必须在本次运行中独立复核上传的制品，发布作业还会在登录前重新核对两份摘要和完整凭据。手动运行的成功记录不能替代发布门禁。
+
 ## 候选版本与发布配置
 
-当前候选版本为 `0.4.0-alpha.1`，Python 包使用等价版本 `0.4.0a1`。创建标签前执行 `python3 scripts/check-release-version.py --tag v0.4.0-alpha.1`，将通过检查的提交作为候选 SHA。
+当前正式版候选为 `0.4.0`，Python 包使用相同版本。创建标签前执行 `python3 scripts/check-release-version.py --tag v0.4.0`，将通过检查的提交作为候选 SHA。
 
 ### 仅源码与 Docker Hub 的预发布
 
@@ -32,11 +40,13 @@ GitHub 的 `release` environment 配置 `NPM_TOKEN` secret，授予 `@geoledger/
 
 ## 发布顺序
 
-完整发行由 [Release](../.github/workflows/release.yml) 的版本标签推送触发。源码版本与标签必须一致；质量检查、SDK 凭据预检和版本校验直接启动，后续构建及发布继续依赖这些门禁。
+完整发行由 [Release](../.github/workflows/release.yml) 的版本标签推送触发。质量检查、SDK 凭据预检和版本校验同时启动。`verify` 核对源码版本后，只读查询 Go 模块标签 `sdk/go/vX.Y.Z`（含预发布后缀）。只有标签不存在或解析到候选提交时，后续构建和分发才能继续。查询失败或标签指向其他提交时，流程停止。版本已被其他提交占用时，请改用新版本，保留原标签。
+
+SDK 分发阶段在创建 Go 标签前再次核对。仅当标签仍不存在时才创建，已指向候选提交的标签可直接复用。
 
 候选提交先通过同 SHA 的完整 CI、双后端 SDK、真实数据库 TLS 校验、受限数据库角色原生恢复与浏览器测试。PostGIS 门禁必须执行两个原先可选的 TLS 测试，并在 verify-full 下完成恢复后业务验证。npm 与 PyPI 的发布配置在构建交付前检查。二进制和镜像完成后创建草稿 Release，验证统一 combined 镜像清单属于当前 SHA；SDK 分发成功后才公开 Release。npm 包的 `repository` 指向实际源码仓库及 `sdk/ts` 目录，与 provenance 的发布来源一致。Rust 客户端按同一 tag 从 Git 引用。
 
-发布中断后使用同一次运行的失败 job 重跑，保留已经验收的构建产物。草稿 Release 校验标签提交和已有资产 SHA256，补传缺失资产；npm/PyPI 校验已有包的文件内容与权限（忽略归档时间及压缩差异），仅发布缺失包；Go 标签必须解析到候选 SHA。已有内容不一致时流程停止，保留原产物用于排查。SDK 安装验收连接打包后的服务器，执行新增、修改、删除、历史读取及发布重试，成功后公开 Release。
+发布中断后使用同一次运行的失败 job 重跑，保留已经验收的构建产物。草稿 Release 校验标签提交和已有资产 SHA256，补传缺失资产；npm/PyPI 校验已有包的文件内容与权限（忽略归档时间及压缩差异），仅发布缺失包；Go 标签必须解析到候选 SHA。已有内容不一致时流程停止，保留原产物用于排查。SDK 安装验收在临时目录安装指定版本的 npm、PyPI 和 Go 模块。Go 消费者禁用工作区，使用独立模块缓存并核验版本且不允许本地替换。三个客户端分别连接打包后的服务器，执行新增、修改、删除、历史读取及发布重试，成功后公开 Release。
 
 镜像复审读取 Release 中的不可变 digest。已有发布缺失清单时，应从原发布的签名、OCI revision 和构建 provenance 恢复准确清单，再重新扫描；该证据齐全前保留失败状态。新的候选版本通过正常流程生成完整清单。原始历史产物的缺失不能用当前浮动标签补造。
 

@@ -119,6 +119,29 @@ class ContractTests(unittest.TestCase):
         self.assertFalse(sent[0].edits[0].HasField("feature"))
         self.assertEqual(workspace.info.version, 1)
 
+    def test_deep_raw_feature_is_rejected_before_save_and_can_be_corrected(self):
+        sent = []
+
+        def save(request, **kwargs):
+            sent.append(request)
+            return wire.SaveReply(version=1, changes=1)
+
+        workspace = Workspace(self.client(SimpleNamespace(Save=save)), "project",
+                              WorkspaceInfo("draft", 0, 0, "open"))
+        depth = 10_000
+        raw = '{"type":"Feature","id":"one","geometry":null,"properties":{"v":%s}}'
+        with self.assertRaises(GeoLedgerError) as failure:
+            workspace.save("dataset", raw % ("[" * depth + "0" + "]" * depth))
+        self.assertEqual(failure.exception.code, "invalid_argument")
+        self.assertFalse(failure.exception.uncertain)
+        self.assertEqual(sent, [])
+        self.assertEqual(workspace.info.version, 0)
+
+        corrected = raw % "9.007199254740993e15"
+        workspace.save("dataset", corrected)
+        self.assertEqual(sent[0].edits[0].feature.geojson, corrected)
+        self.assertEqual(workspace.info.version, 1)
+
     def test_cyclic_feature_is_a_local_argument_error(self):
         sent = []
 

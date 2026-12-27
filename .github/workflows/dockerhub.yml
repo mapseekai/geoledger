@@ -64,10 +64,12 @@ jobs:
     needs: [validate, quality]
     permissions:
       contents: read
+      actions: read
       packages: write
       id-token: write
     uses: ./.github/workflows/secure-images.yml
     with:
+      publish_images: true
       source_sha: ${{ needs.validate.outputs.sha }}
       version: ${{ needs.validate.outputs.version }}
       namespace: docker.io/${{ inputs.namespace }}

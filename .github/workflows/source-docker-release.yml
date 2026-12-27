@@ -92,10 +92,12 @@ jobs:
     needs: [validate, quality, performance]
     permissions:
       contents: read
+      actions: read
       packages: write
       id-token: write
     uses: ./.github/workflows/secure-images.yml
     with:
+      publish_images: true
       source_sha: ${{ needs.validate.outputs.sha }}
       version: ${{ needs.validate.outputs.version }}
       namespace: docker.io/zwishing
@@ -128,7 +130,7 @@ jobs:
         with:
           name: image-inventory-geoledger
           path: inventory
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
       - name: Verify signature from the authorized workflow
         run: |
           image=$(python3 -c 'import json; print(json.load(open("inventory/geoledger-images.json"))["image"])')

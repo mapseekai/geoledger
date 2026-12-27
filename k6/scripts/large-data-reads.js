@@ -36,7 +36,12 @@ export function setup() {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
   });
   if (response.status !== 200) fail('could not read the current project revision');
-  return { head: response.json('head') };
+  const head = response.json('head');
+  if (!Number.isSafeInteger(head) || !Number.isSafeInteger(fixture.revision)
+      || fixture.revision < 1 || fixture.revision >= head) {
+    fail('history reads require a revision older than HEAD');
+  }
+  return { head };
 }
 
 export default function ({ head }) {
@@ -59,7 +64,8 @@ export default function ({ head }) {
       if (r.status !== 200) return false;
       try {
         const data = r.json();
-        return op === 'single' ? data.id === '000000000001' : Array.isArray(data.features) && data.revision === (current ? head : fixture.revision);
+        return data.revision === (current ? head : fixture.revision)
+          && (op === 'single' ? data.id === '000000000001' : Array.isArray(data.features));
       } catch (_) { return false; }
     },
   });

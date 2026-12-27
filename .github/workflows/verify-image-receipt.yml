@@ -1,0 +1,63 @@
+name: Verify existing image receipt
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        required: true
+        type: string
+      root:
+        required: true
+        type: string
+      receipt:
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run containing checked-oci-geoledger for the selected revision
+        required: true
+        type: string
+      root:
+        description: Expected OCI index digest (sha256 prefix included)
+        required: true
+        type: string
+      receipt:
+        description: Expected gate.json digest (sha256 prefix included)
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+      EXPECTED_ROOT: ${{ inputs.root }}
+      EXPECTED_RECEIPT: ${{ inputs.receipt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Check the selected revision and expected digests
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          [[ $EXPECTED_ROOT =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ $EXPECTED_RECEIPT =~ ^sha256:[0-9a-f]{64}$ ]]
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: checked-oci-geoledger
+          path: ${{ runner.temp }}/checked
+          github-token: ${{ inputs.run_id && github.token || '' }}
+          run-id: ${{ inputs.run_id || github.run_id }}
+      - name: Verify the complete dual-platform receipt without registry access
+        shell: bash
+        run: |
+          reports="$RUNNER_TEMP/checked/reports"
+          receipt=$(sha256sum "$reports/gate.json")
+          test "sha256:${receipt%% *}" = "$EXPECTED_RECEIPT"
+          test "$(jq -er '.root' "$reports/gate.json")" = "$EXPECTED_ROOT"
+          python3 scripts/image-gate.py verify --layout "$RUNNER_TEMP/checked/layout" --output "$reports" --source-sha "$SOURCE_SHA" --kind "combined"

@@ -33,6 +33,7 @@ test-support = []
 fuzzing = []
 
 [dev-dependencies]
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 geoledger-engine = { path = "../engine", features = ["test-support"] }
 tempfile.workspace = true
 postgres = "0.19"

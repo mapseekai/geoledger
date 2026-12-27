@@ -1,8 +1,12 @@
 name: Native image acceptance
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - Dockerfile
+      - scripts/alpine-packages.sh
+      - scripts/image-gate.py
+      - scripts/merge-oci.py
       - .dockerignore
       - .security/**
       - scripts/rebuild-typescript.cjs
@@ -12,11 +16,14 @@ on:
       - .github/workflows/native-image.yml
 permissions:
   contents: read
+env:
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 concurrency:
-  group: native-image-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: native-image-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   image:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -30,37 +37,76 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 100
     env:
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
       ARCH: ${{ matrix.arch }}
+    outputs:
+      amd64: ${{ steps.layout.outputs.amd64 }}
+      arm64: ${{ steps.layout.outputs.arm64 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
-      - name: Build the exact PR head on a native runner
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        with:
+          driver: docker-container
+          driver-opts: image=moby/buildkit@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+          cache-binary: false
+      - name: Reimport the build stage by digest and load the verified runtime
+        id: layout
+        shell: bash
         run: |
+          set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           test "$(uname -m)" = "${{ matrix.machine }}"
-          docker build --platform "linux/$ARCH" --iidfile "$RUNNER_TEMP/image-id" \
-            --label "org.opencontainers.image.revision=$SOURCE_SHA" .
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          export_layout() {
+            local stage=$1
+            shift
+            docker buildx build --platform "linux/$ARCH" --sbom=true --provenance=mode=max \
+              --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+              --output "type=oci,dest=$work/$stage.tar" "$@" .
+            mkdir "$work/$stage"
+            tar -xf "$work/$stage.tar" -C "$work/$stage"
+            rm "$work/$stage.tar"
+            python3 - "$work/$stage" <<'PY'
+          import json, os, runpy, sys
+          from pathlib import Path
+
+          layout = Path(sys.argv[1])
+          gate = runpy.run_path("scripts/image-gate.py")
+          root, images = gate["inventory"](layout)
+          platform = "linux/" + os.environ["ARCH"]
+          if set(images) != {platform}:
+              raise SystemExit(f"Unexpected platforms: {images}")
+          manifest = images[platform]
+          gate["verify_image_identity"](layout, manifest, platform, os.environ["SOURCE_SHA"])
+          image = json.loads((layout / "blobs/sha256" / manifest[7:]).read_text())
+          config = image["config"]["digest"]
+          print(f"{layout.name} {platform} root={root} manifest={manifest} config={config}")
+          layout.with_suffix(".root").write_text(root)
+          layout.with_suffix(".config").write_text(config)
+          if layout.name == "runtime":
+              # Classic Docker needs a manifest.json view of the verified OCI blobs.
+              def blob(item):
+                  return "blobs/sha256/" + item["digest"][7:]
+              entry = {"Config": blob(image["config"]), "RepoTags": [],
+                       "Layers": [blob(layer) for layer in image["layers"]]}
+              (layout / "manifest.json").write_text(json.dumps([entry]))
+          PY
+          }
+          export_layout build --target build
+          export_layout runtime --build-context "build=oci-layout://$work/build@$(cat "$work/build.root")"
+          tar -C "$work/runtime" -cf - manifest.json blobs | docker load --platform "linux/$ARCH"
+          cp "$work/runtime.config" "$RUNNER_TEMP/image-id"
+          echo "$ARCH=$(cat "$work/runtime.root")" >> "$GITHUB_OUTPUT"
+          rm "$work/runtime/manifest.json"
+          mv "$work/runtime" "$RUNNER_TEMP/native-layout"
       - name: Check runtime packages and exercise SQLite before and after restart
         shell: bash
         run: |
           set -euo pipefail
           image=$(cat "$RUNNER_TEMP/image-id")
-          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
-          echo "source=$SOURCE_SHA platform=linux/$ARCH image=$image"
-          docker run --rm --entrypoint sh "$image" -ec '
-            package=$(apk list --installed libxml2)
-            echo "$package"
-            version=${package%% *}
-            version=${version#libxml2-}
-            test -n "$version"
-            case "$(apk version -t "$version" 2.13.9-r5)" in
-              "="|">") ;;
-              *) exit 1 ;;
-            esac
-          '
           umask 077
           root=$(mktemp -d)
           cleanup() {
@@ -69,6 +115,24 @@ jobs:
             rm -rf "$root"
           }
           trap cleanup EXIT
+          test "$(docker image inspect --format '{{.Id}}' "$image")" = "$image"
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
+          echo "source=$SOURCE_SHA platform=linux/$ARCH image=$image"
+          docker run --rm --entrypoint sh "$image" -ec '
+            for spec in busybox=1.37.0-r35 busybox-binsh=1.37.0-r35 ssl_client=1.37.0-r35 \
+                        sqlite-libs=3.54.1-r1 libxml2=2.13.9-r5 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0; do
+              name=${spec%=*}
+              package=$(apk list --installed "$name")
+              echo "$package"
+              version=${package%% *}
+              version=${version#"$name"-}
+              test -n "$version"
+              case "$(apk version -t "$version" "${spec#*=}")" in
+                "="|">") ;;
+                *) exit 1 ;;
+              esac
+            done
+          '
           python3 -m venv "$root/sdk"
           "$root/sdk/bin/pip" install --no-cache-dir ./sdk/python
           GL_WEB_SESSION_SECRET=$(openssl rand -hex 48)
@@ -87,3 +151,59 @@ jobs:
             export GL_TEST_MEMBER_ID=$(cat "$root/api-key.member-id")
             "$root/sdk/bin/python" sdk/python/tests/smoke.py
           done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-oci-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native-layout
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  index:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: native-oci-*
+          path: ${{ runner.temp }}/native
+      - name: Verify the two tested layouts and their combined OCI index
+        env:
+          AMD64_ROOT: ${{ needs.image.outputs.amd64 }}
+          ARM64_ROOT: ${{ needs.image.outputs.arm64 }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 -B - <<'PY'
+          import json, os, runpy, tempfile
+          from pathlib import Path
+
+          merger = runpy.run_path("scripts/merge-oci.py")
+          gate = merger["gate"]
+          native = Path(os.environ["RUNNER_TEMP"]) / "native"
+          layouts = []
+          expected = {}
+          for arch in ("amd64", "arm64"):
+              layout = native / f"native-oci-{arch}"
+              root, images = gate.inventory(layout)
+              if root != os.environ[f"{arch.upper()}_ROOT"] or set(images) != {f"linux/{arch}"}:
+                  raise SystemExit(f"Unexpected native layout for {arch}: {root} {images}")
+              layouts.append(layout)
+              expected.update(images)
+
+          sha = os.environ["SOURCE_SHA"]
+          with tempfile.TemporaryDirectory() as tmp:
+              index = Path(tmp) / "index"
+              merger["merge"](layouts, index, sha)
+              root, images = gate.inventory(index)
+              if images != expected:
+                  raise SystemExit("Merged manifests differ from the tested images")
+              print(f"source={sha} combined={root}")
+              for platform, digest in images.items():
+                  manifest = json.loads((index / "blobs/sha256" / digest[7:]).read_text())
+                  print(f"{platform} manifest={digest} config={manifest['config']['digest']}")
+          PY

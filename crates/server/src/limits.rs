@@ -83,7 +83,7 @@ impl Limiter {
     pub fn allow(&self, key: &str) -> bool {
         self.allow_at(key, Instant::now())
     }
-    fn allow_at(&self, key: &str, now: Instant) -> bool {
+    pub(super) fn allow_at(&self, key: &str, now: Instant) -> bool {
         let Ok(mut buckets) = self.buckets.lock() else {
             return false;
         };

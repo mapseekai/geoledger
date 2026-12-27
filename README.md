@@ -6,7 +6,7 @@ GeoLedger 是空间要素的版本管理与协作编辑服务。团队用项目�
 
 仓库包含 Rust 服务端 `geoledger-server`、远程命令行工具 `gl`、Web 控制台，以及 Rust、Go、TypeScript / Node.js 和 Python SDK。服务端管理 SQLite + SpatiaLite 或 PostGIS 中的数据，HTTP 与 gRPC 入口调用同一个业务引擎。
 
-当前源码版本为 `0.4.0-alpha.1`，存储格式为 19，分别定义于 [Cargo.toml](Cargo.toml) 和 [engine](crates/engine/src/lib.rs)。 本次版本收紧 Rust API 与 JSON/错误契约，升级前阅读 [0.4 迁移说明](docs/migration-0.4.md)。
+当前源码版本为 `0.4.0`，存储格式为 19，分别定义于 [Cargo.toml](Cargo.toml) 和 [engine](crates/engine/src/lib.rs)。 本次版本收紧 Rust API 与 JSON/错误契约，升级前阅读 [0.4 迁移说明](docs/migration-0.4.md)。
 
 自建数据集在创建时就拥有独立的物理表和空间索引；同一数据库中的道路、建筑、兴趣点等数据各自存储，版本与发布保持事务一致。
 
@@ -46,7 +46,7 @@ cd geoledger
 | 仓库检查 | Python 3.11+、Bash、rustfmt、Clippy；浏览器验证使用 Python Playwright 和可启用沙箱的 Chromium/Chrome。 |
 | 容器运行 | Docker、Docker Compose，以及用于生成会话密钥的 OpenSSL。 |
 
-Linux、macOS 和 Windows 的准备步骤见[快速开始](docs/getting-started.md#环境准备)。Rust 使用 `Cargo.lock`，Web 与 TypeScript SDK 使用各自的 `package-lock.json`；对应安装命令为 `cargo --locked` 与 `npm ci`。
+Linux、macOS 和 Windows 的准备步骤见[快速开始](docs/getting-started.md#环境准备)。在仓库根目录运行 `cargo build --locked --bins`，使用 `Cargo.lock` 构建服务端和 CLI。在 Web 与 TypeScript SDK 各自的目录运行 `npm ci`，按各自的 `package-lock.json` 安装依赖。
 
 ## 主要配置
 

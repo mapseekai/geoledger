@@ -6,6 +6,19 @@ export type Publication = Readonly<{
   requestId: string;
   message: string;
 }>;
+/** Only the version actually reviewed can be used for a new publication. */
+export function reviewedVersion(
+  workspace: { status: string; version: string } | undefined,
+  summary: string | undefined,
+  conflicts: string | undefined,
+): string | undefined {
+  return workspace?.status === "open" &&
+    workspace.version === summary &&
+    summary === conflicts
+    ? workspace.version
+    : undefined;
+}
+
 export function publication(
   project: string,
   workspace: string,
