@@ -367,8 +367,12 @@ export function FooterStart({ children }: { children: ReactNode }) {
   return <div className="gl-dialog-footer-start">{children}</div>;
 }
 export function copyText(value: string, label = "已复制") {
-  void navigator.clipboard
-    ?.writeText(value)
+  if (!navigator.clipboard) {
+    toast.error("复制失败");
+    return;
+  }
+  navigator.clipboard
+    .writeText(value)
     .then(() => toast.success(label, { description: value }))
     .catch(() => toast.error("复制失败"));
 }

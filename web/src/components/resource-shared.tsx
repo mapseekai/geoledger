@@ -29,17 +29,20 @@ export { fullTime as time } from "@/lib/format";
 export function useAction() {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  async function run(fn: () => Promise<void>) {
+  async function execute(fn: () => Promise<void>) {
     if (busy) return;
     setBusy(true);
     setError("");
     try {
       await fn();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "操作失败");
     } finally {
       setBusy(false);
     }
+  }
+  function run(fn: () => Promise<void>) {
+    execute(fn).catch((e: unknown) => {
+      setError(e instanceof Error ? e.message : "操作失败");
+    });
   }
   return { busy, error, run };
 }
@@ -138,8 +141,7 @@ export function NameDialog({
           e.preventDefault();
           const entered = String(new FormData(e.currentTarget).get("name"));
           const name = confirmName === undefined ? entered.trim() : entered;
-          // oxlint-disable-next-line typescript/no-floating-promises -- useAction.run catches failures and reports them in component state.
-          void task.run(async () => {
+          task.run(async () => {
             if (confirmName !== undefined && name !== confirmName)
               throw new Error("请输入完全一致的名称以确认删除。");
             await submit(name);

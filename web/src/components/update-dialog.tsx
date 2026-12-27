@@ -198,7 +198,12 @@ export function UpdateDialog({
                 解决冲突
               </Button>
             ) : (
-              <Button onClick={() => void update()} disabled={busy}>
+              <Button
+                onClick={() => {
+                  update().catch(() => setSubmitError("更新失败"));
+                }}
+                disabled={busy}
+              >
                 {busy ? <RefreshCw className="spin" /> : <RefreshCw />}
                 更新到 r{data.head}
               </Button>

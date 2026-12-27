@@ -387,8 +387,7 @@ export function Workspaces({
                   className="lookup"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    // oxlint-disable-next-line typescript/no-floating-promises -- useAction.run catches failures and reports them in component state.
-                    void task.run(async () => {
+                    task.run(async () => {
                       const workspace = await call<Workspace>({
                         action: "workspace",
                         project: project.id,
@@ -425,7 +424,7 @@ export function Workspaces({
                 <Button
                   disabled={!writable || task.busy}
                   onClick={() =>
-                    void task.run(async () => {
+                    task.run(async () => {
                       const workspace = await call<Workspace>({
                         action: "createWorkspace",
                         project: project.id,
@@ -455,7 +454,9 @@ export function Workspaces({
               workspaces={graphWorkspaces}
               selected={currentSelected}
               chooseWorkspace={selectWorkspace}
-              onRefresh={() => void update()}
+              onRefresh={() => {
+                update().catch(() => setRefreshError("刷新工作区失败。"));
+              }}
               onRevision={(revision, commit) =>
                 setInspect({ revision, commit })
               }
@@ -650,7 +651,7 @@ export function Workspaces({
           error={task.error}
           close={() => setDiscard(undefined)}
           confirm={() =>
-            void task.run(async () => {
+            task.run(async () => {
               if (readPublication(sessionStorage.getItem("gl.publication")))
                 throw new Error("请先确认待处理的发布请求。");
               await call({

@@ -180,7 +180,7 @@ export function PublishDialog({
     base !== undefined && head !== undefined && BigInt(head) > BigInt(base);
 
   const submit = () =>
-    void task.run(async () => {
+    task.run(async () => {
       const intent =
         pending ??
         (reviewed

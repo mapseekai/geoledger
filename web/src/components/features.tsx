@@ -180,7 +180,7 @@ export function FeatureExplorer({
           disabled={task.busy}
           choose={setWorkspace}
           lookup={(id) =>
-            void task.run(async () => {
+            task.run(async () => {
               const w = await call<Workspace>({
                 action: "workspace",
                 project: project.id,
@@ -201,7 +201,7 @@ export function FeatureExplorer({
             aria-label="新建工作区"
             disabled={!writable || task.busy}
             onClick={() =>
-              void task.run(async () => {
+              task.run(async () => {
                 const w = await call<Workspace>({
                   action: "createWorkspace",
                   project: project.id,
@@ -610,7 +610,9 @@ export function FeatureWorkspace({
       select={(item) => select(item, "list")}
       busy={busy}
       more={!!layerState.next}
-      loadMore={() => void load(true)}
+      loadMore={() => {
+        load(true).catch(() => toast.error("加载失败"));
+      }}
       reload={reload}
       close={closeDrawer}
     />
@@ -909,7 +911,7 @@ export function FeatureWorkspace({
           error={task.error}
           close={() => setRemove(undefined)}
           confirm={() =>
-            void task.run(async () => {
+            task.run(async () => {
               await call({
                 action: "save",
                 project: project.id,
@@ -1517,8 +1519,7 @@ export function FeatureEditor({
             const form = new FormData(e.currentTarget);
             const id =
               feature === "new" ? String(form.get("id")).trim() : feature.id;
-            // oxlint-disable-next-line typescript/no-floating-promises -- useAction.run catches failures and reports them in component state.
-            void task.run(async () => {
+            task.run(async () => {
               const raw = featureText(String(form.get("geojson")), id);
               const { geometry }: { geometry?: unknown } = JSON.parse(raw);
               assertGeometryType(geometry, geometryType);

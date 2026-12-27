@@ -324,7 +324,8 @@ export function MapView({
 
   useEffect(() => {
     const source = map?.getSource("features") as GeoJSONSource | undefined;
-    void source?.setData(collection).catch((error: unknown) => {
+    if (!source) return;
+    source.setData(collection).catch((error: unknown) => {
       setError(error instanceof Error ? error.message : "地图数据更新失败");
     });
   }, [map, collection]);
