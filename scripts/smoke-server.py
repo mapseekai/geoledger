@@ -74,7 +74,9 @@ def exercise(binary: Path, runtime: Path | None, sdk_consumer: Path | None = Non
                             raise RuntimeError(f'{operation} returned HTTP {error.code}') from None
                     if sdk_consumer and not restart:
                         sdk_env = dict(env, GL_API_KEY_FILE=str(root / 'api-key'), GL_ENDPOINT=f'http://127.0.0.1:{grpc}')
+                        sdk_env['GL_TEST_MEMBER_ID'] = (root / 'api-key.member-id').read_text().strip()
                         sdk_env.pop('PYTHONPATH', None)
+                        subprocess.run([str(sdk_consumer / 'go-smoke')], cwd=sdk_consumer, env=sdk_env, check=True, timeout=120)
                         subprocess.run(['node', 'smoke.cjs'], cwd=sdk_consumer, env=sdk_env, check=True, timeout=120)
                         subprocess.run([str(sdk_consumer / 'python/bin/python'), 'smoke.py'], cwd=sdk_consumer, env=sdk_env, check=True, timeout=120)
                     if not restart:

@@ -477,7 +477,12 @@ export function Resolution({
             {readOnly ? "关闭" : "取消"}
           </Button>
           {!readOnly && (
-            <Button disabled={!canSubmit} onClick={() => void submit()}>
+            <Button
+              disabled={!canSubmit}
+              onClick={() => {
+                submit().catch(() => setError("提交失败"));
+              }}
+            >
               {busy ? <RefreshCw className="spin" /> : <Check />}
               {mode === "rebase" && total === 0
                 ? `更新到 r${headRevision}`

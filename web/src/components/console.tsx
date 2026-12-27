@@ -287,7 +287,7 @@ export function Console({
               aria-label="退出登录"
               disabled={logout.busy}
               onClick={() =>
-                void logout.run(async () => {
+                logout.run(async () => {
                   await send("/api/session", "DELETE");
                   sessionStorage.removeItem("gl.publication");
                   sessionStorage.removeItem(currentProjectKey);

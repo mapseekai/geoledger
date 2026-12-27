@@ -206,6 +206,7 @@ impl SqlTransaction {
             definition
                 .dropped
                 .retain(|name| !original.dropped.contains(name));
+            let source_dataset = self.is_source_dataset(project, &dataset)?;
             let mut query = crate::repository::FeatureQuery {
                 project: project.into(),
                 dataset: dataset.clone(),
@@ -224,6 +225,11 @@ impl SqlTransaction {
                 for row in rows {
                     let key: String = row.get(0usize)?;
                     query.after = key.clone();
+                    let row = if source_dataset {
+                        super::query::normalize_source_geometry(row)?
+                    } else {
+                        row
+                    };
                     let old = crate::feature::stored_row(&row, 1, 2)?.ok_or_else(crate::bad)?;
                     let staged = self.query_opt(
                         "SELECT after_value FROM gl_merge_stage WHERE dataset=$1 AND feature_id=$2",

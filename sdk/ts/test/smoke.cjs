@@ -90,6 +90,12 @@ const client = new Client(
       ),
     );
     await client.removeMember(project.id, process.env.GL_TEST_MEMBER_ID);
+    assert.ok(
+      !(await client.members(project.id)).some(
+        (member) => member.subject === process.env.GL_TEST_MEMBER_ID,
+      ),
+      "removed member is still present",
+    );
     assert.equal(
       (await client.archiveProject(project.id, true)).state,
       "archived",

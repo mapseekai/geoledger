@@ -16,7 +16,7 @@ import tomllib
 import tempfile
 import textwrap
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -790,6 +790,31 @@ class ReleaseInventoryTests(unittest.TestCase):
 
 
 class ReleaseCompletionTests(unittest.TestCase):
+    def test_go_tag_preflight_must_block_the_first_publication(self):
+        files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
+        release = files['release.yml']
+        check = '        run: python3 scripts/release-resume.py check-go'
+        self.assertIn(check, policy.jobs(release)['verify'].splitlines())
+        removed = release.replace(check, '        run: echo skipped')
+        publish = '          python3 scripts/release-resume.py go'
+        for case, broken in {
+            'removed': removed,
+            'late': removed.replace(publish, publish + '\n          python3 scripts/release-resume.py check-go'),
+            'skipped': release.replace(check, '        if: false\n' + check),
+            'ignored failure': release.replace(check, '        continue-on-error: true\n' + check),
+            'missing final check': release.replace(publish, '          echo skipped'),
+        }.items():
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                policy.check({**files, 'release.yml': broken})
+
+    def test_go_consumer_must_use_the_exact_published_module(self):
+        files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
+        for step in ('GOWORK=off', 'go get "$module@v$VERSION"', 'go build -mod=readonly -o go-smoke .'):
+            broken = dict(files)
+            broken['release.yml'] = files['release.yml'].replace(step, 'echo skipped')
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                policy.check(broken)
+
     def test_incomplete_deliverables_block_public_release(self):
         files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
         for old,new in [('needs: [verify, github-release, sdks]', 'needs: [verify, github-release]'), ('release-resume.py release', 'echo release'), ('needs: [verify, quality, credentials]', 'needs: [verify, quality]')]:
@@ -798,6 +823,28 @@ class ReleaseCompletionTests(unittest.TestCase):
 
 
 class ProductionRoleTests(unittest.TestCase):
+    def test_restore_must_rebuild_data_even_when_pg_restore_exits_zero(self):
+        drill = load("restore_drill", "test-postgis-release.py")
+        with tempfile.TemporaryDirectory() as directory:
+            dump = Path(directory) / "backup.dump"
+            dump.write_bytes(b"fixture")
+            sql = Mock(side_effect=["", "", "t", "f"])
+            with patch.object(drill.subprocess, "run") as restore:
+                with self.assertRaisesRegex(RuntimeError, "did not recover"):
+                    drill.restore_database("test", dump, sql)
+                self.assertEqual(sql.call_args_list[0].args, ("DROP DATABASE geoledger_test", "postgres"))
+                self.assertEqual(sql.call_args_list[1].args, ("CREATE DATABASE geoledger_test TEMPLATE template0", "postgres"))
+                self.assertEqual(restore.call_count, 1)
+
+    def test_optimized_restore_cannot_write_a_success_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "drill"
+            result = subprocess.run([sys.executable, "-O", str(ROOT / "scripts/test-postgis-release.py"),
+                                     "--output", str(output)], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("requires Python assertions", result.stderr)
+            self.assertFalse(output.exists())
+
     def test_database_tls_and_restore_acceptance_cannot_be_skipped(self):
         files = {p.name: p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')}
         for before, after in [('python3 scripts/test-postgis-release.py', 'echo skipped'),
@@ -923,6 +970,68 @@ class ReleaseResumeTests(unittest.TestCase):
         with patch.object(resume, 'tag_sha', return_value='a' * 40), patch.object(resume, 'run') as write:
             resume.go('test/repo', 'v1', 'a' * 40); write.assert_not_called()
             with self.assertRaises(ValueError): resume.go('test/repo', 'v1', 'b' * 40)
+
+    def run_go_command(self, kind):
+        with (
+            patch.object(sys, 'argv', ['resume', kind]),
+            patch.dict(os.environ, GITHUB_REPOSITORY='test/repo', GITHUB_REF_NAME='v1.0.0', GITHUB_SHA=SHA),
+        ):
+            resume.main()
+
+    def test_go_preflight_only_reads_and_resolves_annotated_tags(self):
+        tag = 'sdk/go/v1.0.0'
+        ref = f'repos/test/repo/git/ref/tags/{tag}'
+        commit = {'type': 'commit', 'sha': SHA}
+        annotated = {'type': 'tag', 'sha': 'b' * 40}
+        for replies, paths in (
+            ([None], [ref]),
+            ([{'ref': 'refs/tags/' + tag, 'object': commit}], [ref]),
+            ([{'ref': 'refs/tags/' + tag, 'object': annotated}, {'object': commit}],
+             [ref, 'repos/test/repo/git/tags/' + annotated['sha']]),
+        ):
+            with (
+                self.subTest(replies=replies),
+                patch.object(resume, 'gh', side_effect=replies) as read,
+                patch.object(resume, 'run') as write,
+            ):
+                self.run_go_command('check-go')
+                self.assertEqual([call.args[0] for call in read.call_args_list], paths)
+                write.assert_not_called()
+
+    def test_go_tag_lookup_failure_or_conflict_never_allows_publication(self):
+        ref = 'refs/tags/sdk/go/v1.0.0'
+        replies = [
+            subprocess.CompletedProcess([], 1, '', 'HTTP 503'),
+            subprocess.CompletedProcess([], 0, 'null', ''),
+            subprocess.CompletedProcess([], 0, 'not json', ''),
+        ]
+        for name, sha in ((ref, None), (ref, 'b' * 40), (ref + '-other', SHA)):
+            body = {'ref': name, 'object': {'type': 'commit', 'sha': sha}}
+            replies.append(subprocess.CompletedProcess([], 0, json.dumps(body), ''))
+        for reply in replies:
+            for kind in ('check-go', 'go'):
+                with (
+                    self.subTest(reply=reply, kind=kind),
+                    patch.object(resume.subprocess, 'run', return_value=reply),
+                    patch.object(resume, 'run') as write,
+                ):
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        self.run_go_command(kind)
+                    write.assert_not_called()
+
+    def test_go_publication_checks_again_before_creating_a_missing_tag(self):
+        missing = subprocess.CompletedProcess([], 1, '', 'gh: Not Found (HTTP 404)')
+        with patch.object(resume.subprocess, 'run', return_value=missing), patch.object(resume, 'run') as write:
+            resume.check_go_tag('test/repo', 'v1.0.0', SHA)
+            write.assert_not_called()
+            resume.go('test/repo', 'v1.0.0', SHA)
+            write.assert_called_once_with('gh', 'api', 'repos/test/repo/git/refs', '-f',
+                                          'ref=refs/tags/sdk/go/v1.0.0', '-f', 'sha=' + SHA)
+        with patch.object(resume, 'tag_sha', side_effect=[None, 'b' * 40]), patch.object(resume, 'run') as write:
+            resume.check_go_tag('test/repo', 'v1.0.0', SHA)
+            with self.assertRaisesRegex(ValueError, 'different commit'):
+                resume.go('test/repo', 'v1.0.0', SHA)
+            write.assert_not_called()
 
     def test_pypi_partial_upload_only_keeps_missing_files(self):
         data = self.archive()

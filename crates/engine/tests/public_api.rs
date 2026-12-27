@@ -76,6 +76,41 @@ fn default_build_has_no_subject_execution_entry() -> Result<(), Box<dyn std::err
         diagnostic.contains("E0599") && diagnostic.contains("no method named `migrate`"),
         "{diagnostic}"
     );
+    let config = [
+        "with_policy(Default::default())",
+        "with_response_reservation(std::sync::Arc::new(|_| Ok(())))",
+        "with_response_limit(1024)",
+        "with_timeout(std::time::Duration::from_secs(1))",
+    ];
+    let probe = |body: &str| {
+        format!(
+            r#"#![deny(unused_must_use)]
+fn main() {{
+    let app = geoledger_engine::Application::new(geoledger_engine::Storage::Sqlite("unused.db".into()));
+    {body}
+}}"#
+        )
+    };
+    std::fs::write(
+        &source,
+        probe(&format!("let _configured = app.{};", config.join("."))),
+    )?;
+    let chained = check()?;
+    assert!(
+        chained.status.success(),
+        "{}",
+        String::from_utf8_lossy(&chained.stderr)
+    );
+    let discarded = config.map(|call| format!("app.clone().{call};")).join("\n");
+    std::fs::write(&source, probe(&discarded))?;
+    let rejected = check()?;
+    let diagnostic = String::from_utf8_lossy(&rejected.stderr);
+    assert!(!rejected.status.success());
+    assert_eq!(
+        diagnostic.matches("error: unused return value of").count(),
+        config.len(),
+        "{diagnostic}"
+    );
     Ok(())
 }
 

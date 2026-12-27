@@ -60,14 +60,13 @@ export async function authRequest<T>(
   input: unknown = {},
   sid?: string,
 ): Promise<T> {
-  return request<T>("auth", operation, input, sid, false);
+  return request<T>("auth", operation, input, sid);
 }
 async function request<T>(
   area: "auth" | "api",
   operation: string,
   input: unknown,
   sid: string | undefined,
-  business: boolean,
 ): Promise<T> {
   const response = await fetch(
     `${configuration().endpoint}/${area}/v1/${operation}`,
@@ -116,7 +115,8 @@ async function request<T>(
         currentDetail && body.conflicts !== undefined
           ? decodeConflicts(decode(body))
           : undefined,
-        uncertainStatus(response.status) ||
+        code === "cancelled" ||
+          uncertainStatus(response.status) ||
           (response.status === 409 && !currentDetail) ||
           invalidVersionProof(
             response.status,
@@ -130,7 +130,7 @@ async function request<T>(
     );
   }
   return (
-    business
+    area === "api"
       ? validateBusinessResponse(operation, decode(parseLosslessJson(raw)))
       : JSON.parse(raw)
   ) as T;
@@ -211,7 +211,7 @@ export function consoleClient(sid: string): ConsoleClient {
   ): Promise<T> => {
     const value = await request<
       Record<string, unknown> | Record<string, unknown>[]
-    >("api", op, snake(input), sid, true);
+    >("api", op, snake(input), sid);
     if (
       op === "publish" &&
       !matchesPublicationReceipt(

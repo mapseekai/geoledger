@@ -157,7 +157,9 @@ export function ChangeList({
           size="sm"
           className="load-more"
           disabled={busy}
-          onClick={() => void fetchPage(next, true)}
+          onClick={() => {
+            fetchPage(next, true).catch(() => setError("加载失败"));
+          }}
         >
           {busy ? "加载中…" : "加载更多"}
         </Button>

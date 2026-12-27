@@ -15,7 +15,22 @@ import secrets
 from benchmark_incremental import verify_source_crud
 
 
+def restore_database(container, dump, sql):
+    # The disposable container owns this database. A no-op restore must fail.
+    sql("DROP DATABASE geoledger_test", "postgres")
+    sql("CREATE DATABASE geoledger_test TEMPLATE template0", "postgres")
+    if sql("SELECT to_regclass('public.gl_projects') IS NULL AND to_regclass('business.roads') IS NULL") != 't':
+        raise RuntimeError("restore target was not empty")
+    with dump.open('rb') as backup:
+        subprocess.run(['docker','exec','-i',container,'pg_restore','-U','postgres','--exit-on-error',
+                        '-d','geoledger_test'],stdin=backup,check=True)
+    if sql("SELECT EXISTS(SELECT 1 FROM public.gl_projects) AND EXISTS(SELECT 1 FROM business.roads)") != 't':
+        raise RuntimeError("restore did not recover the fixture")
+
+
 def main():
+    if not __debug__:
+        raise SystemExit("PostGIS release verification requires Python assertions (disable -O)")
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--server', type=Path, default=Path('target/debug/geoledger-server'))
     p.add_argument('--image', default='postgis/postgis@sha256:01a6a70e41e6c4467c8f55f6063555ed72db2d6662cd0d571040d42eadaeb6f6')
@@ -114,8 +129,7 @@ def main():
             subprocess.run(['docker','exec',container,'pg_dump','-U','postgres','-Fc','geoledger_test'],stdout=output,check=True)
         stop(server)
         started=time.monotonic()
-        with (a.output/'backup.dump').open('rb') as backup:
-            subprocess.run(['docker','exec','-i',container,'pg_restore','-U','postgres','--exit-on-error','--clean','--if-exists','-d','geoledger_test'],stdin=backup,check=True)
+        restore_database(container, a.output/'backup.dump', sql)
         server=start(cmd,'restored',base+'/ready')
         assert call('features',{'project':project,'dataset':dataset}) == before
         assert call('audit',{'project':project,'limit':1000}) == audit

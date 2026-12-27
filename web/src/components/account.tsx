@@ -76,8 +76,7 @@ function ProfilePanel({ user, password }: { user: User; password: boolean }) {
     if (!validatePasswordForm(event.currentTarget)) return;
     const form = event.currentTarget;
     const data = new FormData(form);
-    // oxlint-disable-next-line typescript/no-floating-promises -- useAction.run catches failures and reports them in component state.
-    void action.run(async () => {
+    action.run(async () => {
       if (password) {
         if (data.get("new_password") !== data.get("confirm_password"))
           throw new Error("两次输入的新密码不一致。");
@@ -232,8 +231,7 @@ function UsersPanel() {
     if (!validatePasswordForm(event.currentTarget)) return;
     const data = new FormData(event.currentTarget);
     if (!edit) return;
-    // oxlint-disable-next-line typescript/no-floating-promises -- useAction.run catches failures and reports them in component state.
-    void write.run(async () => {
+    write.run(async () => {
       const input: Record<string, unknown> = {
         current_password: data.get("current_password"),
       };
@@ -505,8 +503,7 @@ function KeysPanel({ user }: { user: User }) {
     if (!validatePasswordForm(event.currentTarget)) return;
     const data = new FormData(event.currentTarget);
     if (!edit) return;
-    // oxlint-disable-next-line typescript/no-floating-promises -- useAction.run catches failures and reports them in component state.
-    void write.run(async () => {
+    write.run(async () => {
       const input: Record<string, unknown> = {
         current_password: data.get("current_password"),
       };
@@ -736,7 +733,7 @@ function KeysPanel({ user }: { user: User }) {
           <Button
             disabled={write.busy}
             onClick={() =>
-              void write.run(async () => {
+              write.run(async () => {
                 await navigator.clipboard.writeText(secret);
                 setCopied(true);
               })

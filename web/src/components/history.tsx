@@ -274,7 +274,7 @@ export function HistoryPanel({
                 <Button
                   disabled={task.busy}
                   onClick={() =>
-                    void task.run(async () => {
+                    task.run(async () => {
                       const workspace = await call<Workspace>({
                         action: "restore",
                         project: project.id,
