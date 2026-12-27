@@ -121,7 +121,7 @@ npm --prefix web start
 
 ### 容器运行
 
-容器构建使用固定摘要的 Node.js 22 和 pnpm，按冻结的锁文件安装依赖并禁用依赖安装脚本。更新依赖时按[开发指南](../docs/development.md)同步 npm 和 pnpm 锁文件。镜像按 TypeScript 发布提交重建编译器的 Go 运行时，项目 TypeScript 版本保持 7.0.2。安装依赖后、执行编译前完成版本校验和二进制替换。开发依赖及编译工具保留在单独扫描的构建阶段，只有 standalone 输出进入非 root 运行镜像。维护步骤和验证边界见 [发布验收](../docs/release.md)。
+容器构建使用固定摘要的 Node.js 22 和 pnpm，按冻结的锁文件安装依赖并禁用依赖安装脚本。更新依赖时按[开发指南](../docs/development.md)同步 npm 和 pnpm 锁文件。镜像按 TypeScript 发布提交重建编译器的 Go 运行时，项目 TypeScript 版本保持 7.1.2。安装依赖后、执行编译前完成版本校验和二进制替换。开发依赖及编译工具保留在单独扫描的构建阶段，只有 standalone 输出进入非 root 运行镜像。维护步骤和验证边界见 [发布验收](../docs/release.md)。
 
 ```sh
 export GL_WEB_SESSION_SECRET="$(openssl rand -base64 48)"
