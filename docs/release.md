@@ -40,7 +40,9 @@ GitHub 的 `release` environment 配置 `NPM_TOKEN` secret，授予 `@geoledger/
 
 ## 发布顺序
 
-完整发行由 [Release](../.github/workflows/release.yml) 的版本标签推送触发。源码版本与标签必须一致；质量检查、SDK 凭据预检和版本校验直接启动，后续构建及发布继续依赖这些门禁。
+完整发行由 [Release](../.github/workflows/release.yml) 的版本标签推送触发。质量检查、SDK 凭据预检和版本校验同时启动。`verify` 核对源码版本后，只读查询 Go 模块标签 `sdk/go/vX.Y.Z`（含预发布后缀）。只有标签不存在或解析到候选提交时，后续构建和分发才能继续。查询失败或标签指向其他提交时，流程停止。版本已被其他提交占用时，请改用新版本，保留原标签。
+
+SDK 分发阶段在创建 Go 标签前再次核对。仅当标签仍不存在时才创建，已指向候选提交的标签可直接复用。
 
 候选提交先通过同 SHA 的完整 CI、双后端 SDK、真实数据库 TLS 校验、受限数据库角色原生恢复与浏览器测试。PostGIS 门禁必须执行两个原先可选的 TLS 测试，并在 verify-full 下完成恢复后业务验证。npm 与 PyPI 的发布配置在构建交付前检查。二进制和镜像完成后创建草稿 Release，验证统一 combined 镜像清单属于当前 SHA；SDK 分发成功后才公开 Release。npm 包的 `repository` 指向实际源码仓库及 `sdk/ts` 目录，与 provenance 的发布来源一致。Rust 客户端按同一 tag 从 Git 引用。
 
