@@ -371,7 +371,9 @@ async fn auth_call(State(s): State<Service>, Path(op): Path<String>, request: Re
                 .map(|byte| format!("{byte:02x}"))
                 .collect();
             let bucket = format!("username:{digest}");
-            if !s.auth_limiter.allow(&bucket) {
+            // Only the username budget follows the test runtime's pausable clock.
+            let now = tokio::time::Instant::now().into_std();
+            if !s.auth_limiter.allow_at(&bucket, now) {
                 return Err(Error::new(429, "authentication rate limit exceeded"));
             }
         }
