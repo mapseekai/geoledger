@@ -285,11 +285,20 @@ pub(super) fn check_schema_head(
 }
 
 pub(super) fn workspace_schema_diff(
-    t: &mut (impl DatasetRepository + ?Sized),
+    t: &mut (impl DatasetRepository + WorkspaceRepository + ?Sized),
     project: &str,
     workspace: &str,
     base: i64,
+    status: &str,
 ) -> Result<Value> {
+    // Publication clears the intent. Schema edits can only publish at their
+    // original base, so the commit's before/after is the reviewed schema diff.
+    if status == "published" {
+        let revision = t
+            .workspace_publication_revision(project, workspace)?
+            .ok_or_else(|| Error::new(500, "missing workspace publication"))?;
+        return commit_schema_diff(t, project, revision);
+    }
     let mut result = Vec::new();
     for (dataset, definition) in t.workspace_schemas(project, workspace)? {
         result.push(json!({"dataset":dataset,"before":t.schema_at(project,&dataset,base)?.fields,"after":definition.fields}));
@@ -417,6 +426,15 @@ mod tests {
             call("features", json!({"project":project,"dataset":dataset}))["features"][0],
             feature
         );
+        for op in ["diff", "workspace_summary"] {
+            let published = call(op, json!({"project":project,"workspace":workspace}));
+            assert_eq!(published["schema_changes"], diff["schema_changes"]);
+            let inverse = call(op, json!({"project":project,"workspace":w}));
+            assert_eq!(
+                inverse["schema_changes"],
+                call("commit", json!({"project":project,"revision":3}))["schema_changes"]
+            );
+        }
         let mut export = Vec::new();
         app.export_data(&mut export).unwrap();
         let imported = Application::new(Storage::Sqlite(dir.path().join("imported.db")));

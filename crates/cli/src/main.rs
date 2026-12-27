@@ -90,7 +90,7 @@ async fn run(a: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 Box::new(std::fs::File::open(file)?)
             };
             reader.read_to_end(&mut data)?;
-            (operation, serde_json::from_slice(&data)?)
+            (operation, call_input(&data)?)
         }
     };
     let options = geoledger_client::ConnectOptions {
@@ -103,6 +103,43 @@ async fn run(a: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let result = client.execute(&op, input).await?;
     println!("{}", serde_json::to_string_pretty(&result)?);
     Ok(())
+}
+
+fn call_input(data: &[u8]) -> Result<serde_json::Value, Box<dyn std::error::Error + Send + Sync>> {
+    // Value may interpret serde_json's private marker objects as scalars.
+    // Check decoded keys while we still have their original bytes.
+    let mut bytes = data.iter().enumerate().peekable();
+    while let Some((start, byte)) = bytes.next() {
+        if *byte != b'"' {
+            continue;
+        }
+        while let Some((end, byte)) = bytes.next() {
+            match byte {
+                b'\\' => {
+                    bytes.next();
+                }
+                b'"' => {
+                    while bytes.next_if(|(_, b)| b.is_ascii_whitespace()).is_some() {}
+                    if bytes.peek().is_some_and(|(_, b)| **b == b':') {
+                        let key: String = serde_json::from_slice(&data[start..=end])?;
+                        if matches!(
+                            key.as_str(),
+                            "$serde_json::private::RawValue" | "$serde_json::private::Number"
+                        ) {
+                            return Err(geoledger_client::Error::new(
+                                "invalid_argument",
+                                "reserved JSON object key",
+                            )
+                            .into());
+                        }
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(serde_json::from_slice(data)?)
 }
 
 fn read_api_key(
@@ -145,6 +182,30 @@ fn read_api_key(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn call_checks_reserved_keys_before_value_conversion()
+    -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        for input in [
+            r#"{"$serde_json::private::RawValue":"1"}"#,
+            r#"{"edits":[{"properties":{"\u0024serde_json::private::Number" : "1"}}]}"#,
+            r#"[{"a":"\"","nested":{"$serde_json::private::Raw\u0056alue":"42"}}]"#,
+        ] {
+            let error = call_input(input.as_bytes())
+                .err()
+                .ok_or("accepted reserved key")?;
+            let detail = error
+                .downcast_ref::<geoledger_client::Error>()
+                .ok_or("missing CLI error detail")?;
+            assert_eq!(detail.code, "invalid_argument");
+            assert!(!detail.uncertain);
+            assert_eq!(detail.message, "reserved JSON object key");
+        }
+        let value =
+            call_input(br#"{"text":"$serde_json::private::Number","n":18446744073709551615}"#)?;
+        assert_eq!(value["n"].as_u64(), Some(u64::MAX));
+        assert_eq!(value["text"], "$serde_json::private::Number");
+        Ok(())
+    }
     #[test]
     fn credentials_require_one_source() {
         assert!(read_api_key(None, None).is_err());

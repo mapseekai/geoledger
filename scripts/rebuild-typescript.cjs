@@ -58,17 +58,18 @@ async function build() {
     fs.mkdirSync(path.join(compiler, 'source'));
     execFileSync('tar', ['-xzf', goArchive, '-C', compiler]);
     execFileSync('tar', ['-xzf', sourceArchive, '-C', path.join(compiler, 'source'), '--strip-components=1']);
+    const moduleDir = path.join(compiler, 'source', 'tsc');
     for (const name of ['go.mod', 'go.sum']) {
       const file = path.join(policy, 'typescript-' + name);
       assert.equal(digest(file), lock.module_files[name], 'Compiler module lock drift');
-      fs.copyFileSync(file, path.join(compiler, 'source', name));
+      fs.copyFileSync(file, path.join(moduleDir, name));
     }
     const go = path.join(compiler, 'go/bin/go');
-    const env = { ...process.env, CGO_ENABLED: '0', GOTOOLCHAIN: 'local', GOMAXPROCS: '2', GOOS: 'linux', GOARCH: architecture,
+    const env = { ...process.env, CGO_ENABLED: '0', GOTOOLCHAIN: 'local', GOWORK: 'off', GOMAXPROCS: '2', GOOS: 'linux', GOARCH: architecture,
       GOROOT: path.join(compiler, 'go'), GOPATH: path.join(compiler, 'modules') };
     assert.match(execFileSync(go, ['version'], { env, encoding: 'utf8' }), new RegExp(`go${lock.go_version.replaceAll('.', '\\.')}\\s`));
-    execFileSync(go, ['build', '-p=2', '-mod=readonly', '-trimpath', '-buildvcs=false', '-o', path.join(compiler, 'tsc'), './cmd/tsgo'],
-      { cwd: path.join(compiler, 'source'), env, stdio: 'inherit', timeout: 1800000 });
+    execFileSync(go, ['build', '-p=2', '-mod=readonly', '-trimpath', '-buildvcs=false', '-o', path.join(compiler, 'tsc'), './cmd/tsc'],
+      { cwd: moduleDir, env, stdio: 'inherit', timeout: 1800000 });
     assert.equal(execFileSync(path.join(compiler, 'tsc'), ['--version'], { encoding: 'utf8' }).trim(), 'Version ' + lock.version);
     fs.writeFileSync(path.join(compiler, 'source-lock.json'), JSON.stringify(lock, null, 2));
     console.log(`Rebuilt TypeScript ${lock.version} from ${lock.source.commit} with Go ${lock.go_version}.`);

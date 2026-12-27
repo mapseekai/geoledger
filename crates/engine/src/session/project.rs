@@ -424,6 +424,10 @@ mod tests {
                 f.call("schema", json!({"dataset":f.survivor,"revision":1})),
                 surviving_schema
             );
+            for op in ["diff", "workspace_summary"] {
+                let snapshot = f.call(op, json!({"workspace":workspace}));
+                assert_eq!(snapshot["schema_changes"], commit["schema_changes"]);
+            }
             assert_eq!(f.call("publish", request), receipt);
         }
     }

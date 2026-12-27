@@ -97,9 +97,8 @@ pub(super) fn features(
             }
             let geometry: Value = row
                 .get::<_, Option<String>>(2usize)?
-                .map(|s| serde_json::from_str(&s))
-                .transpose()
-                .map_err(Error::stored_json)?
+                .map(|s| codec::stored(&s))
+                .transpose()?
                 .unwrap_or(Value::Null);
             let item = json!({"type":"Feature","id":row.get::<_,String>(0usize)?,"properties":properties,"geometry":geometry});
             budget.include(&item)?;
@@ -138,7 +137,7 @@ pub(super) fn diff(
     s: &str,
     r: Diff,
 ) -> Result<Value> {
-    let (base, version, _) = workspace(t, s, &r.project, &r.workspace, None)?;
+    let (base, version, status) = workspace(t, s, &r.project, &r.workspace, None)?;
     Page {
         after: r.after.clone(),
         limit: r.limit,
@@ -180,7 +179,7 @@ pub(super) fn diff(
         None
     };
     Ok(
-        json!({"base_revision":base,"version":version,"changes":result,"next_after":next,"schema_changes":workspace_schema_diff(t,&r.project,&r.workspace,base)?}),
+        json!({"base_revision":base,"version":version,"changes":result,"next_after":next,"schema_changes":workspace_schema_diff(t,&r.project,&r.workspace,base,&status)?}),
     )
 }
 #[derive(Deserialize)]
@@ -343,10 +342,10 @@ pub(super) fn workspace_summary(
     s: &str,
     r: Workspace,
 ) -> Result<Value> {
-    let (base, version, _) = workspace(t, s, &r.project, &r.workspace, None)?;
+    let (base, version, status) = workspace(t, s, &r.project, &r.workspace, None)?;
     let mut result = change_summary(t.workspace_summary(&r.project, &r.workspace, base)?)?;
     result["version"] = json!(version);
-    result["schema_changes"] = workspace_schema_diff(t, &r.project, &r.workspace, base)?;
+    result["schema_changes"] = workspace_schema_diff(t, &r.project, &r.workspace, base, &status)?;
     Ok(result)
 }
 pub(super) fn commit_summary(

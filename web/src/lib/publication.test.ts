@@ -1,6 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { releasePublication } from "./publication";
+import { releasePublication, reviewedVersion } from "./publication";
+
+test("a resolution requires matching fresh workspace, summary and conflict versions", () => {
+  const resolved = { status: "open", version: "2" };
+  assert.equal(reviewedVersion(resolved, "2", "2"), "2");
+  assert.equal(reviewedVersion(resolved, "1", "2"), undefined);
+  assert.equal(reviewedVersion(resolved, "2", "3"), undefined);
+  assert.equal(reviewedVersion(resolved, "2", undefined), undefined);
+  assert.equal(
+    reviewedVersion({ ...resolved, status: "published" }, "2", "2"),
+    undefined,
+  );
+});
 
 test("an earlier unknown publication only releases on a permanent workspace version proof", () => {
   for (const status of [400, 401, 403, 404, 408, 409, 413, 422, 429, 504])

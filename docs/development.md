@@ -37,7 +37,7 @@ cargo build --release --locked --bins
 
 ## 生成 SDK
 
-SDK 业务层手工维护，公开接口提供业务客户端、业务模型和业务错误。Rust 内部绑定由 Cargo build 从 proto 生成；其余语言的内部生成结果提交在源码中；修改 proto 后执行 [generate-sdk.sh](../scripts/generate-sdk.sh)。工具版本：Go、Python、TypeScript 共用 grpcio-tools 内置 protoc，protoc-gen-go 1.36.12、protoc-gen-go-grpc 1.5.1、grpcio-tools 1.78.0、ts-proto 2.18.0。
+SDK 业务层手工维护，公开接口提供业务客户端、业务模型和业务错误。Rust 内部绑定由 Cargo build 从 proto 生成；其余语言的内部生成结果提交在源码中；修改 proto 后执行 [generate-sdk.sh](../scripts/generate-sdk.sh)。工具版本：Go、Python、TypeScript 共用 grpcio-tools 内置 protoc，protoc-gen-go 1.36.12、protoc-gen-go-grpc 1.5.1、grpcio-tools 1.78.0、ts-proto 2.25.2。
 
 ```sh
 go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
@@ -113,6 +113,8 @@ SDK 示例与测试会写入新的测试项目，请使用专用测试服务。C
 ```sh
 cargo test --locked -p geoledger-engine --test capacity -- --ignored --nocapture
 GL_CONFORMANCE_BACKEND=postgis cargo test --locked -p geoledger-engine --test capacity -- --ignored --nocapture
+# 仅在明确启用百万行 PostGIS 纳管测试时执行，使用独立的 geoledger_test。
+cargo test --locked -p geoledger-engine --test postgis_table -- --ignored --exact million_row_enrollment_keeps_only_source_rows --nocapture
 ```
 
 SQLite 用例使用临时目录并自动清理；PostGIS 用例使用 `GL_TEST_DATABASE_URL` 指定的隔离 `geoledger_test` 数据库。准备数 GB 可用空间。用例通过 SQL 播种建立数据集，操作耗时从播种完成后开始测量；公共接口导入、复杂几何和长期运行按目标业务模型单独验收。
@@ -192,10 +194,24 @@ PostGIS 发布演练执行 `python3 scripts/test-postgis-release.py --output <�
 
 SQLite 原生空间存储要求 SpatiaLite 5。Ubuntu/Debian 安装 `libsqlite3-mod-spatialite`；自定义安装路径设置 `GL_SPATIALITE_EXTENSION`。测试与服务使用相同依赖，缺失时明确报错。`crates/spatialite` 仅封装受控的原生扩展加载，其他业务 crate 保持禁止 unsafe。其公开入口为 `load_configured(connection)`；原来的 `load(connection, path)` 已移除，任意路径加载实现保持私有并声明 unsafe 前提。进程操作者负责配置可信的 SpatiaLite、依赖与原生搜索路径，不能把请求数据提升为进程加载配置。
 
-原生空间存储的大文件验证是显式 opt-in：
+### 用真实面文件验证原生空间存储
+
+准备一个非空的 GeoJSON `FeatureCollection`，使用二维 `Polygon` 或 `MultiPolygon`。用例按 `[-180, -90, 180, 90]` 分页读回全部要素。选用经纬度数据，确保每个要素都与该范围相交。
+
+每个 `Feature` 的顶层只允许 `type`、`id`、`properties` 和 `geometry`。`properties` 必须是对象。用例会为每个要素生成 `id`，覆盖输入中的同名字段。集合的 `bbox` 不参与保存，但单个要素带有 `bbox` 等额外成员时，保存会返回 400 `invalid_argument`。
+
+在仓库根目录执行以下命令。先用 `jq` 检查 `polygons.geojson` 中的要素。结果为 `[]` 表示没有额外字段。
 
 ```sh
-GL_LARGE_GEOJSON=./polygons.geojson cargo test --release -p geoledger-engine --test native_large_file -- --ignored --nocapture
+jq '[.features[] | keys[]] | unique - ["type", "id", "properties", "geometry"]' "$PWD/polygons.geojson"
+```
+
+如果有额外字段，请另选文件，或保留原件并在副本中明确移除这些字段。重新检查选定的文件。
+
+Cargo 在 `crates/engine` 目录中运行这项集成测试。用 `GL_LARGE_GEOJSON` 传入已检查文件的绝对路径，确保测试读取同一份文件。
+
+```sh
+GL_LARGE_GEOJSON="$PWD/polygons.geojson" cargo test --release --locked -p geoledger-engine --test native_large_file -- --ignored --nocapture
 ```
 
 该用例在临时 SQLite/SpatiaLite 库保存、发布整份面数据，检查原生 BLOB 数量、变更统计、带 bbox 的全量分页，并逐要素对比原始属性与坐标；不会修改输入文件或运行中的业务库。耗时输出仅代表本机存储路径，不包含浏览器上传与网络传输。
