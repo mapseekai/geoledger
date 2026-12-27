@@ -200,16 +200,18 @@ SQLite 原生空间存储要求 SpatiaLite 5。Ubuntu/Debian 安装 `libsqlite3-
 
 每个 `Feature` 的顶层只允许 `type`、`id`、`properties` 和 `geometry`。`properties` 必须是对象。用例会为每个要素生成 `id`，覆盖输入中的同名字段。集合的 `bbox` 不参与保存，但单个要素带有 `bbox` 等额外成员时，保存会返回 400 `invalid_argument`。
 
-可先用 `jq` 只读列出额外的要素字段。结果为 `[]` 表示没有额外字段。
+在仓库根目录执行以下命令。先用 `jq` 检查 `polygons.geojson` 中的要素。结果为 `[]` 表示没有额外字段。
 
 ```sh
-jq '[.features[] | keys[]] | unique - ["type", "id", "properties", "geometry"]' ./polygons.geojson
+jq '[.features[] | keys[]] | unique - ["type", "id", "properties", "geometry"]' "$PWD/polygons.geojson"
 ```
 
-如果有额外字段，请另选文件，或保留原件并在副本中明确移除这些字段。将 `GL_LARGE_GEOJSON` 指向选定的文件，再运行测试。
+如果有额外字段，请另选文件，或保留原件并在副本中明确移除这些字段。重新检查选定的文件。
+
+Cargo 在 `crates/engine` 目录中运行这项集成测试。用 `GL_LARGE_GEOJSON` 传入已检查文件的绝对路径，确保测试读取同一份文件。
 
 ```sh
-GL_LARGE_GEOJSON=./polygons.geojson cargo test --release --locked -p geoledger-engine --test native_large_file -- --ignored --nocapture
+GL_LARGE_GEOJSON="$PWD/polygons.geojson" cargo test --release --locked -p geoledger-engine --test native_large_file -- --ignored --nocapture
 ```
 
 该用例在临时 SQLite/SpatiaLite 库保存、发布整份面数据，检查原生 BLOB 数量、变更统计、带 bbox 的全量分页，并逐要素对比原始属性与坐标；不会修改输入文件或运行中的业务库。耗时输出仅代表本机存储路径，不包含浏览器上传与网络传输。
