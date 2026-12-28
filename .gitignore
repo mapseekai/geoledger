@@ -1,31 +1,34 @@
+# Rust build output
 /target/
+
+# Local environment and credentials
 .env
+web/.env.*
+!web/.env.example
+/api-key
+*tokens*.json
+*credentials*.json
+/deploy/tls/
+
+# Runtime data, logs and local validation
+/geoledger-data/
 *.log
 /.reference/
+/artifacts/
 
-*tokens*.json
-/api-key
-
-/geoledger-data/
+# Node.js and TypeScript
 node_modules/
-sdk/ts/dist/
+/sdk/ts/dist/
+/web/.next/
+/web/*.tsbuildinfo
+
+# Python
 __pycache__/
 *.egg-info/
 .venv/
-/artifacts/
-sdk/python/build/
-web/.next/
-web/out/
-web/*.tsbuildinfo
-web/.env*
-!web/.env.example
-web/test-results/
+/sdk/python/build/
 
-# Local certificates for deploy/compose.production.yaml
-/deploy/tls/
-*credentials*.json
-
-# cargo-fuzz
+# Cargo fuzz
 /fuzz/target/
 /fuzz/corpus/
 /fuzz/artifacts/
