@@ -4,6 +4,19 @@
 
 发布时把 `Unreleased` 改为版本号与日期（与 `Cargo.toml`、`sdk/ts/package.json`、`sdk/python/pyproject.toml` 一致），发布流程从对应段落生成 Release 说明。
 
+## [0.4.1] - 2026-12-28
+
+### Fixed
+
+- 保存与发布时校验坐标和属性能否无损写入，修正草稿保存回包、几何比较和历史字段读取。
+- 发布结果不确定时保留原始请求，重试时沿用原请求 ID、版本和内容。服务关停时等待仍在执行的任务，并遵守关停期限。
+- 控制台处理异步操作失败，更新 MapLibre GL 以修正比例尺距离和带孔多边形的三角剖分。
+
+### Changed
+
+- 更新 Rust 依赖和 Go SDK 的 gRPC 依赖，TypeScript SDK 与控制台统一使用 TypeScript 7.1.2。
+- 存储格式保持为 19，协议仍为 `geoledger.v1` 和 HTTP `/api/v1`。从 0.3 系列升级前请阅读 [0.4 迁移说明](docs/migration-0.4.md)。
+
 ## [0.4.0] - 2026-12-20
 
 ### Breaking
