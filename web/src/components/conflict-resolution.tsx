@@ -1,11 +1,13 @@
 "use client";
-import { DropdownMenuGroup } from "./ui/dropdown-menu";
-import { Table } from "./ui/table";
-import { TableHeader } from "./ui/table";
-import { TableRow } from "./ui/table";
-import { TableHead } from "./ui/table";
-import { TableBody } from "./ui/table";
-import { TableCell } from "./ui/table";
+import { ButtonGroup } from "./ui/button-group";
+import {
+  Table,
+  TableHeader,
+  TableHead,
+  TableBody,
+  TableCell,
+  TableRow,
+} from "./ui/table";
 
 import {
   ApiError,
@@ -51,7 +53,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 import {
   CopyButton,
   Empty,
@@ -69,12 +71,13 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import {
   DropdownMenu,
+  DropdownMenuGroup,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
-import { Input } from "./ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import { Kbd } from "./ui/kbd";
 import { Progress } from "./ui/progress";
 import { Skeleton } from "./ui/skeleton";
@@ -102,6 +105,13 @@ const kindText: Record<ConflictKind, string> = {
   both: "属性与几何",
   feature: "整个要素",
 };
+function conflictTone(kind: ConflictKind) {
+  return kind === "stale" || kind.startsWith("deleted-")
+    ? "destructive"
+    : kind === "feature"
+      ? "purple"
+      : "warning";
+}
 const choiceText: Record<ChoiceKind, string> = {
   draft: "我的",
   current: "已发布",
@@ -331,7 +341,10 @@ export function Resolution({
           head: data.head,
           edits,
         });
-        toast.success(`已更新到 r${rebased.baseRevision}`);
+        toast.add({
+          type: "success",
+          title: `已更新到 r${rebased.baseRevision}`,
+        });
         complete({ revision: rebased.baseRevision });
         return;
       }
@@ -344,13 +357,17 @@ export function Resolution({
         edits,
       });
       if (mode === "resolve" && resolved.remainingConflicts === "0") {
-        toast.success(`已解决 ${count(edits.length)} 个冲突`);
+        toast.add({
+          type: "success",
+          title: `已解决 ${count(edits.length)} 个冲突`,
+        });
         complete();
         return;
       }
-      toast.success(
-        `已保存 ${count(edits.length)} 个，剩余 ${count(resolved.remainingConflicts)} 个`,
-      );
+      toast.add({
+        type: "success",
+        title: `已保存 ${count(edits.length)} 个，剩余 ${count(resolved.remainingConflicts)} 个`,
+      });
       setChoices({});
       setReload((value) => value + 1);
     } catch (cause) {
@@ -369,28 +386,21 @@ export function Resolution({
     }
   };
 
-  const keys = useRef<(event: globalThis.KeyboardEvent) => void>(() => {});
-  keys.current = (event) => {
+  function handleKeyDown(event: React.KeyboardEvent) {
+    const { target } = event;
     if (
-      isTyping(event.target) ||
+      event.defaultPrevented ||
+      !(target instanceof Element) ||
+      !event.currentTarget.contains(target) ||
+      isTyping(target) ||
+      target.closest(
+        '[data-slot="toggle-group"], [role="tablist"], [role="menu"]',
+      ) ||
       event.altKey ||
       event.ctrlKey ||
       event.metaKey
     )
       return;
-    if (
-      (event.target as HTMLElement | null)?.closest?.(
-        '[data-slot="toggle-group"], [role="tablist"]',
-      )
-    )
-      return;
-    // Menus and nested dialogs own the keyboard while open.
-    if (document.querySelector('[role="menu"]')) return;
-    const dialogs = document.querySelectorAll('[role="dialog"]');
-    const own = (event.target as HTMLElement | null)?.closest(
-      '[role="dialog"]',
-    );
-    if (own && dialogs[dialogs.length - 1] !== own) return;
     if (event.key === "ArrowDown" || event.key === "j") {
       event.preventDefault();
       move(1);
@@ -399,12 +409,7 @@ export function Resolution({
       move(-1);
     } else if (event.key === "1") chooseSide("draft");
     else if (event.key === "2") chooseSide("current");
-  };
-  useEffect(() => {
-    const listener = (event: globalThis.KeyboardEvent) => keys.current(event);
-    window.addEventListener("keydown", listener);
-    return () => window.removeEventListener("keydown", listener);
-  }, []);
+  }
 
   const headRevision = data?.head ?? "…";
   const title = readOnly
@@ -424,6 +429,7 @@ export function Resolution({
 
   return (
     <Modal
+      onKeyDown={handleKeyDown}
       title={title}
       size="xl"
       busy={busy}
@@ -441,10 +447,10 @@ export function Resolution({
       bodyClassName={styles.body}
       meta={
         <>
-          <Badge variant="outline" className="meta-chip">
-            <span className="mono">{short(workspace.id)}</span>
+          <Badge variant="outline" className="max-w-full">
+            <span className="font-mono">{short(workspace.id)}</span>
           </Badge>
-          <Badge variant="outline" className="meta-chip">
+          <Badge variant="outline" className="max-w-full">
             基线 r{workspace.baseRevision}
             <ArrowRight aria-hidden="true" />
             已发布 r{headRevision}
@@ -459,7 +465,7 @@ export function Resolution({
                 <Progress
                   value={progress}
                   aria-label="解决进度"
-                  className={styles.progressBar}
+                  className="w-20 sm:w-28"
                 />
                 <span>
                   <strong>
@@ -467,7 +473,10 @@ export function Resolution({
                   </strong>{" "}
                   已解决
                   {total > items.length && (
-                    <span className="muted"> · 共 {count(total)}</span>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · 共 {count(total)}
+                    </span>
                   )}
                 </span>
               </div>
@@ -483,7 +492,7 @@ export function Resolution({
                 submit().catch(() => setError("提交失败"));
               }}
             >
-              {busy ? <RefreshCw className="spin" /> : <Check />}
+              {busy ? <RefreshCw className="animate-spin" /> : <Check />}
               {mode === "rebase" && total === 0
                 ? `更新到 r${headRevision}`
                 : primaryLabel}
@@ -523,72 +532,76 @@ export function Resolution({
           <div className={styles.layout}>
             <div className={styles.listPane}>
               <div className={styles.listTools}>
-                <div className="search">
-                  <Search size={15} aria-hidden="true" />
-                  <Input
+                <InputGroup>
+                  <InputGroupAddon>
+                    <Search size={15} aria-hidden="true" />
+                  </InputGroupAddon>
+                  <InputGroupInput
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="搜索要素"
                     aria-label="搜索冲突要素"
                   />
-                </div>
+                </InputGroup>
                 <div className={styles.listFilters}>
                   <ToggleGroup
-                    type="single"
                     size="sm"
+                    spacing={0}
                     variant="outline"
-                    value={filter}
-                    onValueChange={(value) =>
-                      value && setFilter(value as typeof filter)
-                    }
+                    value={[filter]}
+                    onValueChange={([value]) => {
+                      if (value) setFilter(value as typeof filter);
+                    }}
                     aria-label="按状态筛选"
-                    className="filter-group"
+                    className="max-w-full flex-wrap"
                   >
                     <ToggleGroupItem value="all">
                       全部
-                      <span className="filter-count">
+                      <span className="tabular-nums opacity-80">
                         {count(items.length)}
                       </span>
                     </ToggleGroupItem>
                     <ToggleGroupItem value="open">
                       待解决
-                      <span className="filter-count">
+                      <span className="tabular-nums opacity-80">
                         {count(items.length - resolvedCount)}
                       </span>
                     </ToggleGroupItem>
                     <ToggleGroupItem value="done">
                       已解决
-                      <span className="filter-count">
+                      <span className="tabular-nums opacity-80">
                         {count(resolvedCount)}
                       </span>
                     </ToggleGroupItem>
                   </ToggleGroup>
                   {!readOnly && (
                     <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={busy}
-                          aria-label="批量操作"
-                        >
-                          <ListChecks />
-                          <ChevronDown />
-                        </Button>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={busy}
+                            aria-label="批量操作"
+                          />
+                        }
+                      >
+                        <ListChecks />
+                        <ChevronDown />
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="menu">
+                      <DropdownMenuContent align="end" className="min-w-36">
                         <DropdownMenuGroup>
-                          <DropdownMenuItem onSelect={() => bulk("draft")}>
+                          <DropdownMenuItem onClick={() => bulk("draft")}>
                             全部保留我的
                           </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => bulk("current")}>
+                          <DropdownMenuItem onClick={() => bulk("current")}>
                             全部采用已发布
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
                             variant="destructive"
                             disabled={!resolvedCount}
-                            onSelect={() => bulk(undefined)}
+                            onClick={() => bulk(undefined)}
                           >
                             清除全部选择
                           </DropdownMenuItem>
@@ -612,48 +625,39 @@ export function Resolution({
                     <Button
                       key={item.cursor}
                       type="button"
-                      variant="ghost"
+                      variant="row"
+                      size="tile"
+                      selected={active}
                       aria-current={active ? "true" : undefined}
-                      className={cn(styles.item, active && styles.itemActive)}
+                      className={styles.item}
                       onClick={() => setSelectedKey(key)}
                     >
                       {kind ? (
                         <CircleCheck
-                          className={styles.itemDone}
+                          className="text-success"
                           aria-label="已解决"
                         />
                       ) : (
                         <CircleDashed
-                          className={styles.itemOpen}
+                          className="text-muted-foreground"
                           aria-label="待解决"
                         />
                       )}
-                      <span className={styles.itemText}>
-                        <strong>{name ?? item.featureId}</strong>
-                        <small>
+                      <span className="grid min-w-0">
+                        <strong className="truncate">
+                          {name ?? item.featureId}
+                        </strong>
+                        <small className="truncate text-muted-foreground">
                           {datasetName(item.dataset)}
                           {name && <> · {item.featureId}</>}
                         </small>
                       </span>
-                      <span className={styles.itemTags}>
-                        <Badge
-                          variant="outline"
-                          className={cn("kind-badge", {
-                            "is-conflict-attributes": itemKind === "attributes",
-                            "is-conflict-geometry": itemKind === "geometry",
-                            "is-conflict-both": itemKind === "both",
-                            "is-conflict-deleted-draft":
-                              itemKind === "deleted-draft",
-                            "is-conflict-deleted-current":
-                              itemKind === "deleted-current",
-                            "is-conflict-stale": itemKind === "stale",
-                            "is-conflict-feature": itemKind === "feature",
-                          })}
-                        >
+                      <span className="col-start-2 flex flex-wrap items-center gap-1">
+                        <Badge variant={conflictTone(itemKind)}>
                           {kindText[itemKind]}
                         </Badge>
                         {kind && (
-                          <span className={styles.choiceTag}>
+                          <span className="text-xs text-success">
                             {choiceText[kind]}
                           </span>
                         )}
@@ -783,27 +787,18 @@ function ConflictDetail({
           <h3>{name ?? conflict.featureId}</h3>
           <div className={styles.detailMeta}>
             <span>{dataset}</span>
-            <span className="mono">{conflict.featureId}</span>
+            <span className="font-mono">{conflict.featureId}</span>
             <CopyButton value={conflict.featureId} label="复制要素标识" />
-            <Badge
-              variant="outline"
-              className={cn("kind-badge", `is-conflict-${kind}`)}
-            >
-              {kindText[kind]}
-            </Badge>
+            <Badge variant={conflictTone(kind)}>{kindText[kind]}</Badge>
             {kind === "stale" && conflict.resolvedAgainstRevision && (
-              <Badge variant="outline" className="kind-badge is-deleted">
+              <Badge variant="destructive">
                 原解决于 r{String(conflict.resolvedAgainstRevision)}
               </Badge>
             )}
           </div>
         </div>
         {!readOnly && (
-          <div
-            className={styles.sideActions}
-            role="group"
-            aria-label="解决方式"
-          >
+          <ButtonGroup className="max-w-full flex-wrap" aria-label="解决方式">
             <Button
               variant={choice === "draft" ? "default" : "outline"}
               size="sm"
@@ -812,7 +807,7 @@ function ConflictDetail({
               onClick={() => chooseSide("draft")}
             >
               保留我的
-              <Kbd className={styles.kbd}>1</Kbd>
+              <Kbd className="hidden sm:inline-flex">1</Kbd>
             </Button>
             <Button
               variant={choice === "current" ? "default" : "outline"}
@@ -822,7 +817,7 @@ function ConflictDetail({
               onClick={() => chooseSide("current")}
             >
               采用已发布
-              <Kbd className={styles.kbd}>2</Kbd>
+              <Kbd className="hidden sm:inline-flex">2</Kbd>
             </Button>
             <Button
               variant={choice === "custom" || editing ? "secondary" : "ghost"}
@@ -834,14 +829,14 @@ function ConflictDetail({
               <Pencil />
               编辑
             </Button>
-          </div>
+          </ButtonGroup>
         )}
       </header>
       {editing ? (
         <div className={styles.editor}>
           <Textarea
             aria-label="编辑解决结果 GeoJSON"
-            className="code-editor"
+
             spellCheck={false}
             value={editor}
             onChange={(event) => setEditor(event.target.value)}
@@ -931,7 +926,9 @@ function ConflictDetail({
                               <Button
                                 variant="ghost"
                                 type="button"
-                                className={styles.cellButton}
+                                className="w-full justify-between text-start whitespace-normal wrap-anywhere"
+                                size="content"
+                                selected={picked === side}
                                 aria-pressed={picked === side}
                                 aria-label={`${row.label} 选用${side === "draft" ? "我的" : side === "current" ? "已发布" : "基线"}`}
                                 disabled={busy}
@@ -972,7 +969,7 @@ function ConflictDetail({
               <Button
                 variant="ghost"
                 size="xs"
-                className={styles.toggleRows}
+                className="mt-1"
                 onClick={() => setShowAll(!showAll)}
               >
                 {showAll

@@ -1,0 +1,296 @@
+.rev-flow,
+.rev-node,
+.rev-summary,
+.publish-success-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rev-summary,
+.rev-flow {
+  flex-wrap: wrap;
+}
+
+.rev-summary {
+  justify-content: space-between;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 6px);
+  padding: 12px;
+  background: var(--muted);
+}
+.rev-flow,
+.rev-node,
+.publish-success-meta {
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.rev-flow > svg,
+.change-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+}
+.rev-label,
+.commit-meta,
+.change-dataset,
+.change-title .font-mono,
+.geo-preview figcaption {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.dataset-stats,
+.commit-list,
+.change-items {
+  margin: 0;
+  list-style: none;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 6px);
+}
+.dataset-stats li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.dataset-stats li + li,
+.commit-list > li + li,
+.change-items > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.change-chevron {
+  transition: transform 150ms ease;
+}
+[aria-expanded="true"] > .change-chevron {
+  transform: rotate(90deg);
+}
+.publish-success-meta {
+  justify-content: center;
+}
+.commit-row,
+.change-row {
+  display: grid;
+  cursor: pointer;
+  width: 100%;
+  text-align: start;
+  grid-template-columns: 16px auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.commit-row {
+  grid-template-columns: 16px auto minmax(0, 1fr) minmax(0, auto) auto;
+}
+.commit-row:hover,
+.change-row:hover {
+  background: color-mix(in oklab, var(--accent) 50%, transparent);
+}
+.commit-row:focus-visible,
+.change-row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.commit-message,
+.change-dataset,
+.change-title > *,
+.commit-meta > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.commit-meta,
+.change-title {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+.commit-meta {
+  max-width: 200px;
+  white-space: nowrap;
+}
+.change-list,
+.change-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+}
+.change-list.is-nested,
+.change-detail {
+  padding: 8px 12px 12px 32px;
+}
+.change-dataset {
+  max-width: 160px;
+}
+.change-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 220px);
+  gap: 12px;
+  align-items: start;
+}
+.change-detail > [data-slot="button"] {
+  align-self: start;
+}
+
+.load-more {
+  align-self: center;
+}
+.diff-table :is(th, td) {
+  height: auto;
+  padding: 6px 8px;
+  font-size: 12px;
+  text-align: start;
+  white-space: normal;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.diff-table th[scope="row"] {
+  width: 1%;
+  min-width: 72px;
+  font-family: var(--font-mono, monospace);
+}
+.diff-table .is-old {
+  background: color-mix(in oklab, var(--destructive) 8%, transparent);
+  color: var(--destructive);
+  text-decoration: line-through;
+}
+.diff-table .is-new {
+  color: var(--success);
+  background: color-mix(in oklab, var(--success) 9%, transparent);
+}
+.value-missing {
+  color: var(--muted-foreground);
+}
+
+.geo-preview {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 6px);
+  overflow: hidden;
+  background: var(--muted);
+}
+.geo-preview svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.geo-grid-line {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 0.7;
+}
+.geo-layer,
+.geo-legend {
+  color: var(--success);
+}
+.geo-layer.is-base,
+.geo-legend.is-base {
+  color: var(--muted-foreground);
+}
+.geo-layer.is-current,
+.geo-layer.is-before,
+.geo-legend.is-current,
+.geo-legend.is-before {
+  color: var(--info);
+}
+.geo-layer.is-draft,
+.geo-layer.is-after,
+.geo-legend.is-draft,
+.geo-legend.is-after {
+  color: var(--primary);
+}
+.geo-layer path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.geo-layer path.is-closed {
+  fill: currentColor;
+  fill-opacity: 0.13;
+}
+.geo-layer circle {
+  fill: currentColor;
+  stroke: var(--card);
+  stroke-width: 2;
+}
+.geo-layer.is-base path,
+.geo-layer.is-before path {
+  stroke-dasharray: 5 4;
+}
+.geo-empty {
+  fill: var(--muted-foreground);
+  font-size: 12px;
+}
+.geo-preview figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--card);
+}
+.geo-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.geo-legend i {
+  width: 12px;
+  border-top: 2px solid currentColor;
+}
+.geo-legend.is-base i,
+.geo-legend.is-before i {
+  border-top-style: dashed;
+}
+.geo-legend.is-missing {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+@media (max-width: 760px) {
+  .change-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .change-detail-grid .geo-preview {
+    max-width: 280px;
+  }
+  .change-list.is-nested,
+  .change-detail {
+    padding: 8px;
+  }
+  .commit-row,
+  .change-row {
+    grid-template-columns: 16px auto minmax(0, 1fr);
+    gap: 4px 8px;
+    padding: 8px;
+  }
+  .commit-meta,
+  .change-dataset {
+    grid-column: 3;
+    max-width: 100%;
+  }
+  .commit-row > :last-child {
+    grid-column: 3;
+  }
+  .change-title {
+    display: grid;
+    gap: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .change-chevron {
+    transition: none;
+  }
+}

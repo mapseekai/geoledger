@@ -8,7 +8,6 @@ import {
   schemaFieldChanges,
   type ChangeSummary as Summary,
 } from "@/lib/change-summary";
-const loadSummary = sharedRequests<Summary>();
 import { Button } from "./ui/button";
 import { Skeleton } from "./ui/skeleton";
 import {
@@ -21,6 +20,8 @@ import {
   TableRow,
 } from "./ui/table";
 
+const loadSummary = sharedRequests<Summary>();
+
 export function SchemaChangeSummary({
   changes,
 }: {
@@ -28,7 +29,7 @@ export function SchemaChangeSummary({
 }) {
   if (!changes.length) return null;
   return (
-    <section className="space-y-2 text-xs" aria-label="字段变更">
+    <section className="grid gap-2 text-xs wrap-anywhere" aria-label="字段变更">
       <strong>字段变更</strong>
       {changes.map((change) => {
         const fields = schemaFieldChanges(change);
@@ -119,7 +120,10 @@ export function ChangeSummary({
   const { total, datasets, schemaChanges = [] } = current.value;
   if (compact)
     return (
-      <div className="space-y-1 text-xs" aria-label="按数据集统计变更">
+      <div
+        className="space-y-1 text-xs tabular-nums whitespace-normal wrap-anywhere"
+        aria-label="按数据集统计变更"
+      >
         {datasets.length ? (
           datasets.map((row) => (
             <div key={row.id} title={`数据集 ${row.name}（${row.id}）`}>
@@ -128,11 +132,11 @@ export function ChangeSummary({
             </div>
           ))
         ) : (
-          <span className="muted">无要素变更</span>
+          <span className="text-muted-foreground">无要素变更</span>
         )}
         <SchemaChangeSummary changes={schemaChanges} />
         {datasets.length > 1 && (
-          <div className="muted">
+          <div className="text-muted-foreground">
             合计：新增 {total.added} · 删除 {total.deleted} · 修改{" "}
             {total.modified}
           </div>
@@ -141,36 +145,51 @@ export function ChangeSummary({
     );
   return (
     <div className="space-y-3">
-      <Table aria-label="按数据集统计要素变更" className="summary-table">
+      <Table aria-label="按数据集统计要素变更">
         <TableCaption className="sr-only">
           要素变更统计（全部记录）
         </TableCaption>
         <TableHeader>
           <TableRow>
             <TableHead>数据集</TableHead>
-            <TableHead>新增要素</TableHead>
-            <TableHead>删除要素</TableHead>
-            <TableHead>修改要素</TableHead>
+            <TableHead className="text-end">新增要素</TableHead>
+            <TableHead className="text-end">删除要素</TableHead>
+            <TableHead className="text-end">修改要素</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
           {datasets.map((row) => (
             <TableRow key={row.id}>
-              <TableCell title={row.id}>{row.name}</TableCell>
-              <TableCell className="num is-added">{count(row.added)}</TableCell>
-              <TableCell className="num is-deleted">
-                {count(row.deleted)}
+              <TableCell
+                className="max-w-56 whitespace-normal wrap-anywhere"
+                title={row.id}
+              >
+                {row.name}
               </TableCell>
-              <TableCell className="num is-modified">
-                {count(row.modified)}
+              <TableCell className="text-end">
+                <span className="tabular-nums text-success">
+                  {count(row.added)}
+                </span>
+              </TableCell>
+              <TableCell className="text-end">
+                <span className="tabular-nums text-destructive">
+                  {count(row.deleted)}
+                </span>
+              </TableCell>
+              <TableCell className="text-end">
+                <span className="tabular-nums text-warning">
+                  {count(row.modified)}
+                </span>
               </TableCell>
             </TableRow>
           ))}
-          <TableRow className="total-row">
-            <TableCell>合计</TableCell>
-            <TableCell className="num">{count(total.added)}</TableCell>
-            <TableCell className="num">{count(total.deleted)}</TableCell>
-            <TableCell className="num">{count(total.modified)}</TableCell>
+          <TableRow>
+            <TableCell>
+              <strong>合计</strong>
+            </TableCell>
+            <TableCell className="text-end">{count(total.added)}</TableCell>
+            <TableCell className="text-end">{count(total.deleted)}</TableCell>
+            <TableCell className="text-end">{count(total.modified)}</TableCell>
           </TableRow>
         </TableBody>
       </Table>

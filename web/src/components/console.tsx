@@ -1,10 +1,9 @@
 "use client";
 import { Card } from "./ui/card";
-import { cn } from "@/lib/utils";
+
 import { call, send, type Info, type Project } from "@/lib/browser-api";
 import {
   ArrowRight,
-  ChevronRight,
   ChevronsUpDown,
   Database,
   FolderOpen,
@@ -12,7 +11,6 @@ import {
   History,
   LayoutGrid,
   LogOut,
-  Menu,
   Server,
   Shield,
   Terminal,
@@ -30,13 +28,36 @@ import { Brand } from "./brand";
 import { MapConfigProvider } from "./map-config";
 import type { RasterBasemap } from "@/lib/basemap";
 import { currentProjectKey, resolveProject } from "@/lib/project-context";
-import { Empty, ErrorBox, Loading, Tip, useMedia } from "./common";
+import { Empty, ErrorBox, Loading, Tip } from "./common";
 import { HistoryPanel } from "./history";
 import { Datasets, Projects, ServiceInfo } from "./projects";
-import { StatusBadge, role, short, useAction } from "./resource-shared";
-import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
-import { Sheet, SheetClose, SheetContent, SheetTitle } from "./ui/sheet";
+import { StatusBadge, useAction } from "./resource-shared";
+
+import { Button, buttonVariants } from "./ui/button";
+import { SheetClose } from "./ui/sheet";
+import {
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarTrigger,
+  useSidebar,
+} from "./ui/sidebar";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "./ui/breadcrumb";
 import { ProjectStatus } from "./project-status";
 import { Workspaces } from "./workspaces";
 type Section = {
@@ -110,17 +131,21 @@ const groups = [
     ],
   },
 ];
-export function Console({
-  section,
-  user,
-  projectId,
-  basemap,
-}: {
+export function Console(props: ConsoleProps) {
+  return (
+    <SidebarProvider>
+      <ConsoleWorkspace {...props} />
+    </SidebarProvider>
+  );
+}
+type ConsoleProps = {
   section: string;
   user: User;
   projectId?: string;
   basemap?: RasterBasemap;
-}) {
+};
+function ConsoleWorkspace({ section, user, projectId, basemap }: ConsoleProps) {
+  const { isMobile, setOpenMobile, state } = useSidebar();
   const router = useRouter();
   const searchParams = useSearchParams();
   const query = searchParams.toString();
@@ -131,8 +156,6 @@ export function Console({
   const refreshProject = () => setProjectRefresh((n) => n + 1);
   const [error, setError] = useState("");
   const [resolved, setResolved] = useState(false);
-  const [mobile, setMobile] = useState(false);
-  const narrow = useMedia("(max-width: 1024px)");
   const logout = useAction();
   const meta = sections.find((s) => s.id === section)!;
   useEffect(() => {
@@ -181,198 +204,179 @@ export function Console({
     user.must_change_password,
   ]);
   const writable = project?.role === "owner" || project?.role === "editor";
-  const status = info ? "online" : error ? "offline" : "pending";
   const statusText = info
     ? `${info.backend.toUpperCase()} · 已连接`
     : error
       ? "服务连接失败"
       : "正在连接服务";
-  const sidebar = (sheet: boolean) => (
-    <>
-      <div className="sidebar-header">
-        <Link href={`/projects${navigationQuery}`} className="sidebar-brand">
-          <Brand caption="管理控制台" />
-        </Link>
-        {sheet && (
-          <SheetClose asChild>
-            <Button
-              className="mobile-close"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="关闭导航"
-            >
-              <X />
-            </Button>
-          </SheetClose>
-        )}
-      </div>
-      <div className="sidebar-body">
-        <div className="sidebar-label">当前项目</div>
-        <Tip label="切换项目" side="right">
-          <Link
-            href={`/projects${navigationQuery}`}
-            className="project-switch"
-            onClick={() => setMobile(false)}
-          >
-            <span className="project-avatar" aria-hidden="true">
-              {project?.name.slice(0, 1).toUpperCase() ?? (
-                <LayoutGrid size={15} />
-              )}
-            </span>
-            <span className="project-switch-text">
-              <strong>{project?.name ?? "所有项目"}</strong>
-              {project && (
-                <small>{`${role(project.role)} · r${project.head}`}</small>
-              )}
-            </span>
-            <ChevronsUpDown size={15} aria-hidden="true" />
-          </Link>
-        </Tip>
-        <nav aria-label="主导航" className="sidebar-nav">
-          {groups.map((group) => (
-            <div key={group.label}>
-              <div className="sidebar-label">{group.label}</div>
-              {group.ids.map((id) => {
-                if (
-                  (id === "users" && !user.is_admin) ||
-                  (user.must_change_password && id !== "password")
-                )
-                  return null;
-                const item = sections.find((s) => s.id === id)!;
-                const active = section === item.id;
-                return (
-                  <Link
-                    key={item.id}
-                    className={`nav-item ${active ? "active" : ""} ${item.scoped && !project ? "is-idle" : ""}`}
-                    aria-current={active ? "page" : undefined}
-                    href={`/${item.id}${navigationQuery}`}
-                    onClick={() => setMobile(false)}
-                  >
-                    <item.icon size={17} aria-hidden="true" />
-                    <span>{item.title}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
-      </div>
-      <div className="sidebar-footer">
-        <div className="service-card">
-          <span
-            className={cn("status-dot", {
-              "is-online": status === "online",
-              "is-offline": status === "offline",
-            })}
-            aria-hidden="true"
-          />
-          <span className="service-card-text">
-            <strong>{statusText}</strong>
-            <small>
-              {info ? `GeoLedger v${info.version}` : "GeoLedger 服务"}
-            </small>
-          </span>
-        </div>
-        <div className="sidebar-account">
-          <span className="account-avatar" aria-hidden="true">
-            <UserRound size={16} />
-          </span>
-          <div>
-            <strong>{user.display_name || user.username}</strong>
-          </div>
-          <Tip label="退出登录" side="top">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="退出登录"
-              disabled={logout.busy}
-              onClick={() =>
-                logout.run(async () => {
-                  await send("/api/session", "DELETE");
-                  sessionStorage.removeItem("gl.publication");
-                  sessionStorage.removeItem(currentProjectKey);
-                  router.replace("/login");
-                  router.refresh();
-                })
-              }
-            >
-              <LogOut />
-            </Button>
-          </Tip>
-        </div>
-        <ErrorBox message={logout.error} />
-      </div>
-    </>
-  );
+  const projectsHref = `/projects${navigationQuery}`;
+  const closeMobile = () => setOpenMobile(false);
   return (
-    <div className="app-shell">
-      <aside className="sidebar" aria-label="侧边导航">
-        {sidebar(false)}
-      </aside>
-      <Sheet open={narrow && mobile} onOpenChange={setMobile}>
-        <SheetContent
-          side="left"
-          className="sidebar is-sheet"
-          showCloseButton={false}
-          aria-describedby={undefined}
-        >
-          <SheetTitle className="sr-only">侧边导航</SheetTitle>
-          {sidebar(true)}
-        </SheetContent>
-      </Sheet>
-      <div className="main-column">
-        <header className="topbar">
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="mobile-menu"
-            aria-label="打开导航"
-            onClick={() => setMobile(true)}
-          >
-            <Menu />
-          </Button>
-          <nav aria-label="面包屑" className="breadcrumbs">
-            <Link href={`/projects${navigationQuery}`}>控制台</Link>
-            {project && meta.scoped && (
-              <>
-                <ChevronRight size={14} aria-hidden="true" />
-                <span className="breadcrumb-project" title={project.name}>
-                  {project.name}
-                </span>
-              </>
-            )}
-            <ChevronRight size={14} aria-hidden="true" />
-            <span aria-current="page">{meta.title}</span>
-          </nav>
-          <div className="topbar-end">
-            <Badge
-              variant="outline"
-              className={cn("status-pill", {
-                "is-online": status === "online",
-                "is-offline": status === "offline",
-              })}
+    <>
+      <Sidebar>
+        <SidebarHeader>
+          <div data-layout="rail-brand">
+            <Link
+              href={user.must_change_password ? "/password" : projectsHref}
+              onClick={closeMobile}
             >
-              <span
-                className={cn("status-dot", {
-                  "is-online": status === "online",
-                  "is-offline": status === "offline",
-                })}
-                aria-hidden="true"
-              />
-              {statusText}
-            </Badge>
-            <Badge variant="secondary" className="version-tag">
-              {info ? `v${info.version}` : "CONSOLE"}
-            </Badge>
+              <Brand caption="管理控制台" />
+            </Link>
+            {isMobile && (
+              <SheetClose
+                render={
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="关闭导航"
+                  />
+                }
+              >
+                <X />
+              </SheetClose>
+            )}
           </div>
+        </SidebarHeader>
+        <SidebarContent>
+          <nav aria-label="主导航">
+            {groups.map(({ label, ids }) => {
+              const items = ids.filter(
+                (id) =>
+                  (id !== "users" || user.is_admin) &&
+                  (!user.must_change_password || id === "password"),
+              );
+              if (!items.length) return null;
+              return (
+                <SidebarGroup key={label}>
+                  <SidebarGroupLabel>{label}</SidebarGroupLabel>
+                  <SidebarMenu>
+                    {items.map((id) => {
+                      const item = sections.find((s) => s.id === id)!;
+                      const active = section === id;
+                      return (
+                        <SidebarMenuItem key={id}>
+                          <SidebarMenuButton
+                            isActive={active}
+                            render={
+                              <Link
+                                href={`/${id}${navigationQuery}`}
+                                aria-current={active ? "page" : undefined}
+                                onClick={closeMobile}
+                              />
+                            }
+                          >
+                            <item.icon aria-hidden="true" />
+                            <span>{item.title}</span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      );
+                    })}
+                  </SidebarMenu>
+                </SidebarGroup>
+              );
+            })}
+          </nav>
+        </SidebarContent>
+        <SidebarFooter>
+          <div data-layout="rail-service">
+            <span
+              data-layout="service-light"
+              data-status={info ? "online" : error ? "offline" : "pending"}
+              aria-hidden="true"
+            />
+            <span>{statusText}</span>
+            {info && <small>v{info.version}</small>}
+          </div>
+          <div data-layout="rail-account">
+            <UserRound size={16} aria-hidden="true" />
+            <strong>{user.display_name || user.username}</strong>
+            <Tip label="退出登录" side="top">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="退出登录"
+                disabled={logout.busy}
+                onClick={() =>
+                  logout.run(async () => {
+                    await send("/api/session", "DELETE");
+                    sessionStorage.removeItem("gl.publication");
+                    sessionStorage.removeItem(currentProjectKey);
+                    router.replace("/login");
+                    router.refresh();
+                  })
+                }
+              >
+                <LogOut />
+              </Button>
+            </Tip>
+          </div>
+          <ErrorBox message={logout.error} />
+        </SidebarFooter>
+      </Sidebar>
+      <SidebarInset className="min-w-0">
+        <header data-layout="console-bar">
+          <SidebarTrigger
+            aria-label={
+              isMobile || state === "collapsed" ? "打开导航" : "折叠导航"
+            }
+          />
+          <Breadcrumb aria-label="面包屑">
+            <BreadcrumbList>
+              <BreadcrumbItem>
+                <BreadcrumbLink
+                  render={
+                    <Link
+                      href={
+                        user.must_change_password ? "/password" : projectsHref
+                      }
+                    />
+                  }
+                >
+                  控制台
+                </BreadcrumbLink>
+              </BreadcrumbItem>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem>
+                <h1>
+                  <BreadcrumbPage>{meta.title}</BreadcrumbPage>
+                </h1>
+              </BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
+          {!user.must_change_password && (
+            <div className="context-card" aria-label="当前项目">
+              <Tip label="切换项目">
+                <Link
+                  href={projectsHref}
+                  aria-label={`切换项目，当前项目为${project?.name ?? "所有项目"}`}
+                  title={project?.name}
+                  className={buttonVariants({ variant: "field" })}
+                >
+                  <FolderOpen />
+                  <span className="truncate">
+                    {project?.name ?? "所有项目"}
+                  </span>
+                  <ChevronsUpDown />
+                </Link>
+              </Tip>
+              {project && (
+                <dl className="context-stats">
+                  <div>
+                    <dt className="sr-only">最新版本</dt>
+                    <dd className="mono">r{project.head}</dd>
+                  </div>
+                  <div>
+                    <dt className="sr-only">我的角色</dt>
+                    <dd>
+                      <StatusBadge value={project.role} />
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </div>
+          )}
         </header>
-        <main className="main-content">
-          <div className="page-header">
-            <span className="page-header-icon" aria-hidden="true">
-              <meta.icon />
-            </span>
-            <h1>{meta.title}</h1>
-          </div>
+        <div className="main-content">
           <ErrorBox message={error} />
           {section === "projects" ? (
             <Projects info={info} />
@@ -392,7 +396,6 @@ export function Console({
             !error && <Loading />
           ) : (
             <>
-              <ProjectContext project={project} />
               {section === "datasets" && (
                 <MapConfigProvider value={basemap}>
                   <Datasets
@@ -420,37 +423,8 @@ export function Console({
               {section === "audit" && <AuditPanel project={project} />}
             </>
           )}
-        </main>
-      </div>
-    </div>
-  );
-}
-function ProjectContext({ project }: { project: Project }) {
-  return (
-    <Card className="context-card" aria-label="当前项目">
-      <div className="context-main">
-        <span className="context-avatar" aria-hidden="true">
-          {project.name.slice(0, 1).toUpperCase()}
-        </span>
-        <div className="context-title">
-          <strong>{project.name}</strong>
-          <span className="mono" title={project.id}>
-            {short(project.id)}
-          </span>
         </div>
-      </div>
-      <dl className="context-stats">
-        <div>
-          <dt>最新版本</dt>
-          <dd className="mono">r{project.head}</dd>
-        </div>
-        <div>
-          <dt>我的角色</dt>
-          <dd>
-            <StatusBadge value={project.role} />
-          </dd>
-        </div>
-      </dl>
-    </Card>
+      </SidebarInset>
+    </>
   );
 }

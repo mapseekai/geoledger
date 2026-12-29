@@ -1,8 +1,13 @@
 "use client";
-import { FieldGroup } from "./ui/field";
-import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
-import { Field } from "./ui/field";
-import { FieldLabel } from "./ui/field";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "./ui/field";
+import { Tag } from "./ui/tag";
+import { Badge } from "./ui/badge";
+import { Plus, RefreshCw, Copy, Check, UserPlus } from "lucide-react";
+import {
+  ButtonRadioGroup,
+  ButtonRadioGroupItem,
+} from "./ui/button-radio-group";
+
 import { useRouter } from "next/navigation";
 import { keyExpiryInput, keyExpiryChange } from "@/lib/api-key-expiry";
 import { useEffect, useState, type FormEvent } from "react";
@@ -11,8 +16,8 @@ import { PasswordInput } from "./password-input";
 import { validatePasswordForm } from "@/lib/password";
 import { send } from "@/lib/browser-api";
 import { Button } from "./ui/button";
+import { ButtonGroup } from "./ui/button-group";
 import { Input } from "./ui/input";
-import { Label } from "./ui/label";
 import { Checkbox } from "./ui/checkbox";
 import {
   Table,
@@ -38,7 +43,9 @@ function PasswordField({
 }) {
   return (
     <Field>
-      <FieldLabel htmlFor={name}>{label}</FieldLabel>
+      <FieldLabel required htmlFor={name}>
+        {label}
+      </FieldLabel>
       <PasswordInput
         id={name}
         name={name}
@@ -49,7 +56,9 @@ function PasswordField({
         required
         minimum={name === "current_password" ? 1 : 12}
       />
-      <small>UTF-8 {name === "current_password" ? 1 : 12}–1024 字节</small>
+      <FieldDescription>
+        UTF-8 {name === "current_password" ? 1 : 12}–1024 字节
+      </FieldDescription>
     </Field>
   );
 }
@@ -107,7 +116,7 @@ function ProfilePanel({ user, password }: { user: User; password: boolean }) {
   return (
     <>
       <Panel
-        className="account-profile"
+        className="max-w-2xl"
         toolbar={
           <PanelTitle
             title={password ? "修改密码" : "个人资料"}
@@ -121,20 +130,18 @@ function ProfilePanel({ user, password }: { user: User; password: boolean }) {
           />
         }
       >
-        <form
-          className="card-form"
-          onChange={() => setDirty(true)}
-          onSubmit={submit}
-        >
-          <FieldGroup>
+        <form onChange={() => setDirty(true)} onSubmit={submit}>
+          <FieldGroup density="compact" variant="section">
             {!password && (
               <>
                 <Field>
                   <FieldLabel htmlFor="user-id">用户 ID</FieldLabel>
-                  <Input id="user-id" value={user.id} readOnly />
+                  <Input id="user-id" tone="muted" value={user.id} readOnly />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="username">用户名</FieldLabel>
+                  <FieldLabel required htmlFor="username">
+                    用户名
+                  </FieldLabel>
                   <Input
                     id="username"
                     name="username"
@@ -285,30 +292,32 @@ function UsersPanel() {
               description="禁用、删除和重置密码会立即使相关凭证失效。"
             />
             <Button onClick={() => setEdit({ kind: "create" })}>
-              新增用户
+              <UserPlus aria-hidden="true" /> 新增用户
             </Button>
           </>
         }
       >
         <div className="panel-toolbar">
-          <ToggleGroup
-            type="single"
+          <ButtonRadioGroup
+            variant="soft"
+            size="sm"
             value={status || "all"}
             aria-label="用户状态"
             onValueChange={(value) => {
               if (value) {
-                setStatus(value === "all" ? "" : value);
+                setStatus(value === "all" ? "" : String(value));
                 setAfter(undefined);
               }
             }}
           >
             {["all", "active", "disabled", "deleted"].map((value, i) => (
-              <ToggleGroupItem key={value} value={value}>
+              <ButtonRadioGroupItem key={value} value={value}>
                 {["全部", "启用", "禁用", "已删除"][i]}
-              </ToggleGroupItem>
+              </ButtonRadioGroupItem>
             ))}
-          </ToggleGroup>
-          <Button variant="outline" onClick={refresh}>
+          </ButtonRadioGroup>
+          <Button variant="ghost" size="sm" onClick={refresh}>
+            <RefreshCw aria-hidden="true" />
             刷新
           </Button>
         </div>
@@ -320,7 +329,7 @@ function UsersPanel() {
               <TableHead>用户</TableHead>
               <TableHead>状态</TableHead>
               <TableHead>身份</TableHead>
-              <TableHead>操作</TableHead>
+              <TableHead className="cell-actions">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -337,34 +346,50 @@ function UsersPanel() {
               <TableRow key={u.id}>
                 <TableCell>
                   <strong>{u.username}</strong>
-                  <p>{u.display_name}</p>
-                  <small className="mono">{u.id}</small>
+                  <p className="muted">{u.display_name}</p>
+                  <small className="mono muted">{u.id}</small>
                 </TableCell>
                 <TableCell>
-                  {u.status === "active"
-                    ? "启用"
-                    : u.status === "disabled"
-                      ? "禁用"
-                      : "已删除"}
-                  {u.must_change_password ? " · 待改密" : ""}
+                  <Tag color={u.status === "active" ? "green" : "gray"}>
+                    {u.status === "active"
+                      ? "启用"
+                      : u.status === "disabled"
+                        ? "禁用"
+                        : "已删除"}
+                  </Tag>
+                  {u.must_change_password && (
+                    <>
+                      {" "}
+                      <Badge variant="warning">待改密</Badge>
+                    </>
+                  )}
                 </TableCell>
-                <TableCell>{u.is_admin ? "管理员" : "普通用户"}</TableCell>
                 <TableCell>
+                  {u.is_admin ? (
+                    <Badge variant="outline">管理员</Badge>
+                  ) : (
+                    "普通用户"
+                  )}
+                </TableCell>
+                <TableCell className="cell-actions">
                   {u.status !== "deleted" && (
                     <>
                       <Button
+                        size="sm"
                         variant="ghost"
                         onClick={() => setEdit({ kind: "edit", user: u })}
                       >
                         编辑
                       </Button>
                       <Button
+                        size="sm"
                         variant="ghost"
                         onClick={() => setEdit({ kind: "reset", user: u })}
                       >
                         重置密码
                       </Button>
                       <Button
+                        size="sm"
                         variant="ghost"
                         onClick={() =>
                           setEdit({
@@ -376,7 +401,9 @@ function UsersPanel() {
                         {u.status === "active" ? "禁用" : "启用"}
                       </Button>
                       <Button
+                        size="sm"
                         variant="ghost"
+                        tone="destructive"
                         onClick={() => setEdit({ kind: "delete", user: u })}
                       >
                         删除
@@ -388,37 +415,45 @@ function UsersPanel() {
             ))}
           </TableBody>
         </Table>
-        <div className="panel-toolbar">
-          <Button
-            variant="outline"
-            disabled={!after}
-            onClick={() => setAfter(undefined)}
-          >
-            首页
-          </Button>
-          <Button
-            variant="outline"
-            disabled={rows.length < 20}
-            onClick={() => setAfter(rows.at(-1)?.id)}
-          >
-            下一页
-          </Button>
+        <div className="flex justify-end p-3">
+          <ButtonGroup aria-label="分页">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!after}
+              onClick={() => setAfter(undefined)}
+            >
+              首页
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={rows.length < 20}
+              onClick={() => setAfter(rows.at(-1)?.id)}
+            >
+              下一页
+            </Button>
+          </ButtonGroup>
         </div>
       </Panel>
       {edit && (
         <Modal title={title} busy={write.busy} close={() => setEdit(undefined)}>
-          <form className="card-form" onSubmit={submit}>
-            <FieldGroup>
-              <p>
-                {edit.user?.username}
-                {["delete", "disable"].includes(edit.kind)
-                  ? "：确认此操作将立即终止该用户访问，历史审计仍保留。"
-                  : ""}
-              </p>
+          <form onSubmit={submit}>
+            <FieldGroup density="compact">
+              {edit.user && (
+                <p>
+                  {edit.user.username}
+                  {["delete", "disable"].includes(edit.kind)
+                    ? "：确认此操作将立即终止该用户访问，历史审计仍保留。"
+                    : ""}
+                </p>
+              )}
               {["create", "edit"].includes(edit.kind) && (
                 <>
                   <Field>
-                    <FieldLabel htmlFor="username">用户名</FieldLabel>
+                    <FieldLabel required htmlFor="username">
+                      用户名
+                    </FieldLabel>
                     <Input
                       id="username"
                       name="username"
@@ -436,13 +471,14 @@ function UsersPanel() {
                       maxLength={256}
                     />
                   </Field>
-                  <Label>
+                  <FieldLabel>
                     <Checkbox
+                      value="on"
                       name="is_admin"
                       defaultChecked={edit.user?.is_admin}
                     />
                     平台管理员
-                  </Label>
+                  </FieldLabel>
                 </>
               )}
               {["create", "reset"].includes(edit.kind) && (
@@ -453,7 +489,15 @@ function UsersPanel() {
               )}
               <PasswordField label="你的当前密码" />
               <ErrorBox message={write.error} />
-              <Button type="submit" disabled={write.busy}>
+              <Button
+                type="submit"
+                variant={
+                  edit.kind === "delete" || edit.kind === "disable"
+                    ? "destructive"
+                    : "default"
+                }
+                disabled={write.busy}
+              >
                 确认{title}
               </Button>
             </FieldGroup>
@@ -542,6 +586,12 @@ function KeysPanel({ user }: { user: User }) {
         : edit?.kind === "revoke"
           ? "撤销 API Key"
           : "删除 API Key";
+  const refreshButton = (
+    <Button type="button" variant="ghost" onClick={refresh}>
+      <RefreshCw aria-hidden="true" />
+      刷新
+    </Button>
+  );
   return (
     <>
       <Panel
@@ -552,38 +602,42 @@ function KeysPanel({ user }: { user: User }) {
               description="多个密钥可同时使用。新建密钥不会撤销现有密钥；权限始终属于绑定用户。"
             />
             <Button onClick={() => setEdit({ kind: "create" })}>
-              创建 API Key
+              <Plus aria-hidden="true" /> 创建 API Key
             </Button>
           </>
         }
       >
         <div className="panel-toolbar">
-          {user.is_admin && (
+          {user.is_admin ? (
             <form
-              className="account-key-lookup"
+              className="flex w-full min-w-0 flex-wrap items-end gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 setOwner(String(new FormData(e.currentTarget).get("user_id")));
                 setAfter(undefined);
               }}
             >
-              <Field>
-                <FieldLabel htmlFor="key-owner">用户 ID</FieldLabel>
-                <Input
-                  id="key-owner"
-                  name="user_id"
-                  defaultValue={owner}
-                  required
-                />
-              </Field>
+              <div className="min-w-0 grow basis-72">
+                <Field>
+                  <FieldLabel required htmlFor="key-owner">
+                    用户 ID
+                  </FieldLabel>
+                  <Input
+                    id="key-owner"
+                    name="user_id"
+                    defaultValue={owner}
+                    required
+                  />
+                </Field>
+              </div>
               <Button variant="outline" type="submit">
                 查看用户密钥
               </Button>
+              {refreshButton}
             </form>
+          ) : (
+            refreshButton
           )}
-          <Button variant="outline" onClick={refresh}>
-            刷新
-          </Button>
         </div>
         <ErrorBox message={loadError} />
         {loading && <p role="status">加载中…</p>}
@@ -596,7 +650,7 @@ function KeysPanel({ user }: { user: User }) {
                 <TableHead>用户 / 创建时间</TableHead>
                 <TableHead>有效期</TableHead>
                 <TableHead>最近使用</TableHead>
-                <TableHead>操作</TableHead>
+                <TableHead className="cell-actions">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -612,17 +666,22 @@ function KeysPanel({ user }: { user: User }) {
               {rows.map((k) => (
                 <TableRow key={k.id}>
                   <TableCell data-label="名称 / 前缀">
-                    {k.name}
-                    <p className="mono">{k.key_prefix}…</p>
+                    <strong>{k.name}</strong>
+                    <p className="mono muted">{k.key_prefix}…</p>
                     <IdText value={k.id} />
                   </TableCell>
                   <TableCell data-label="状态">
-                    {k.revoked_at
-                      ? "已撤销"
-                      : k.expires_at && Date.parse(k.expires_at) <= Date.now()
-                        ? "已过期"
-                        : "有效"}
-                    {k.revoked_at && <p>{time(k.revoked_at)}</p>}
+                    {k.revoked_at ? (
+                      <Tag color="gray">已撤销</Tag>
+                    ) : k.expires_at &&
+                      Date.parse(k.expires_at) <= Date.now() ? (
+                      <Tag color="orange">已过期</Tag>
+                    ) : (
+                      <Tag color="green">有效</Tag>
+                    )}
+                    {k.revoked_at && (
+                      <p className="muted">{time(k.revoked_at)}</p>
+                    )}
                   </TableCell>
                   <TableCell data-label="用户 / 创建时间">
                     <IdText value={k.user_id} />
@@ -634,17 +693,20 @@ function KeysPanel({ user }: { user: User }) {
                   <TableCell data-label="最近使用">
                     {k.last_used_at ? time(k.last_used_at) : "尚未使用"}
                   </TableCell>
-                  <TableCell data-label="操作">
+                  <TableCell data-label="操作" className="cell-actions">
                     {!k.revoked_at && (
                       <>
                         <Button
+                          size="sm"
                           variant="ghost"
                           onClick={() => setEdit({ kind: "edit", key: k })}
                         >
                           编辑
                         </Button>
                         <Button
+                          size="sm"
                           variant="ghost"
+                          tone="destructive"
                           onClick={() => setEdit({ kind: "revoke", key: k })}
                         >
                           撤销
@@ -652,7 +714,9 @@ function KeysPanel({ user }: { user: User }) {
                       </>
                     )}
                     <Button
+                      size="sm"
                       variant="ghost"
+                      tone="destructive"
                       onClick={() => setEdit({ kind: "delete", key: k })}
                     >
                       删除
@@ -663,37 +727,45 @@ function KeysPanel({ user }: { user: User }) {
             </TableBody>
           </Table>
         </div>
-        <div className="panel-toolbar">
-          <Button
-            variant="outline"
-            disabled={!after}
-            onClick={() => setAfter(undefined)}
-          >
-            首页
-          </Button>
-          <Button
-            variant="outline"
-            disabled={rows.length < 20}
-            onClick={() => setAfter(rows.at(-1)?.id)}
-          >
-            下一页
-          </Button>
+        <div className="flex justify-end p-3">
+          <ButtonGroup aria-label="分页">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!after}
+              onClick={() => setAfter(undefined)}
+            >
+              首页
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={rows.length < 20}
+              onClick={() => setAfter(rows.at(-1)?.id)}
+            >
+              下一页
+            </Button>
+          </ButtonGroup>
         </div>
       </Panel>
       {edit && (
         <Modal title={title} busy={write.busy} close={() => setEdit(undefined)}>
-          <form className="card-form" onSubmit={submit}>
-            <FieldGroup>
-              <p>
-                {edit.key?.name}
-                {["revoke", "delete"].includes(edit.kind)
-                  ? "：确认立即停止此密钥及由它创建的控制台会话访问。"
-                  : ""}
-              </p>
+          <form onSubmit={submit}>
+            <FieldGroup density="compact">
+              {edit.key && (
+                <p>
+                  {edit.key.name}
+                  {["revoke", "delete"].includes(edit.kind)
+                    ? "：确认立即停止此密钥及由它创建的控制台会话访问。"
+                    : ""}
+                </p>
+              )}
               {["create", "edit"].includes(edit.kind) && (
                 <>
                   <Field>
-                    <FieldLabel htmlFor="name">名称</FieldLabel>
+                    <FieldLabel required htmlFor="name">
+                      名称
+                    </FieldLabel>
                     <Input
                       id="name"
                       name="name"
@@ -718,7 +790,15 @@ function KeysPanel({ user }: { user: User }) {
               )}
               <PasswordField />
               <ErrorBox message={write.error} />
-              <Button type="submit" disabled={write.busy}>
+              <Button
+                type="submit"
+                variant={
+                  edit.kind === "delete" || edit.kind === "revoke"
+                    ? "destructive"
+                    : "default"
+                }
+                disabled={write.busy}
+              >
                 确认{title}
               </Button>
             </FieldGroup>
@@ -727,24 +807,33 @@ function KeysPanel({ user }: { user: User }) {
       )}
       {secret && (
         <Modal title="保存 API Key" close={() => setSecret(undefined)}>
-          <p>密钥仅显示这一次，请立即复制并安全保存。关闭后无法再次查看。</p>
-          <Label htmlFor="new-key">新密钥</Label>
-          <Input id="new-key" value={secret} readOnly autoComplete="off" />
-          <Button
-            disabled={write.busy}
-            onClick={() =>
-              write.run(async () => {
-                await navigator.clipboard.writeText(secret);
-                setCopied(true);
-              })
-            }
-          >
-            {copied ? "已复制" : "复制密钥"}
-          </Button>
-          <ErrorBox message={write.error} />
-          <Button variant="outline" onClick={() => setSecret(undefined)}>
-            我已安全保存
-          </Button>
+          <FieldGroup density="compact">
+            <p>密钥仅显示这一次，请立即复制并安全保存。关闭后无法再次查看。</p>
+            <Field>
+              <FieldLabel htmlFor="new-key">新密钥</FieldLabel>
+              <Input id="new-key" value={secret} readOnly autoComplete="off" />
+            </Field>
+            <Button
+              disabled={write.busy}
+              onClick={() =>
+                write.run(async () => {
+                  await navigator.clipboard.writeText(secret);
+                  setCopied(true);
+                })
+              }
+            >
+              {copied ? (
+                <Check aria-hidden="true" />
+              ) : (
+                <Copy aria-hidden="true" />
+              )}
+              {copied ? "已复制" : "复制密钥"}
+            </Button>
+            <ErrorBox message={write.error} />
+            <Button variant="outline" onClick={() => setSecret(undefined)}>
+              我已安全保存
+            </Button>
+          </FieldGroup>
         </Modal>
       )}
     </>

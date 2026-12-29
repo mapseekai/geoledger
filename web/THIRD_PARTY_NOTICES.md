@@ -1,9 +1,16 @@
 # Third-party notices
 
-The component source files in `src/components/ui` are adapted from
-[shadcn/ui](https://github.com/shadcn-ui/ui), fetched from the new-york-v4 registry.
+## Mapseek UI and shadcn/ui
+
+The primitives in `src/components/ui`, the MapControls block, theme tokens and
+class merging utilities are adapted from [Mapseek UI](https://github.com/mapseekai/mapseek-ui/tree/7e6d67455aed5be8776ab0c9f0f2bce01299c923)
+and its [shadcn/ui](https://github.com/shadcn-ui/ui) base-lyra components.
+GeoLedger customizes the palette, Chinese labels, responsive navigation and
+fullscreen portal placement.
 
 MIT License
+
+Copyright (c) 2026 Mapseek
 
 Copyright (c) 2023 shadcn
 
@@ -25,9 +32,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Inter and Newsreader are distributed under the SIL Open Font License 1.1.
-Their font packages include their respective copyright and license files.
-Display typography uses the bundled open-source Newsreader font.
+## Inter
+
+Inter is distributed under the SIL Open Font License 1.1.
+The font package includes its copyright and license file.
 
 ## MapLibre GL JS
 

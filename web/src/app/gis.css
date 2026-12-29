@@ -1,0 +1,541 @@
+/* The map, its docked panels and the table share one viewport. */
+.main-content:has(> .gis-workspace) {
+  max-width: none;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+}
+.gis-workspace {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - var(--topbar-h));
+  min-height: 430px;
+  background: var(--card);
+}
+.gis-toolbar,
+.gis-title,
+.gis-source,
+.gis-actions,
+.gis-toggles,
+.gis-panel-head,
+.gis-panel-foot,
+.gis-table-head,
+.gis-pager,
+.inspector-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gis-toolbar {
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.gis-title {
+  min-width: 0;
+  max-width: 22%;
+}
+.feature-title {
+  min-width: 0;
+}
+.feature-title h2,
+.source-label,
+.source-item-label,
+.layer-name,
+.feature-row-text > *,
+.gis-panel-head strong,
+.gis-table-head span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.feature-title h2 {
+  font: 600 14px/18px var(--font-sans);
+}
+.feature-title .mono {
+  display: block;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+.gis-toolbar > .revision-tag {
+  order: 1;
+}
+.gis-sep,
+.gis-source {
+  order: 2;
+}
+.gis-sep {
+  align-self: center;
+  max-height: 24px;
+  height: 24px;
+}
+.gis-sep.is-toggles,
+.gis-toggles {
+  order: 4;
+}
+.gis-source {
+  min-width: 0;
+  gap: 6px;
+}
+.source-trigger {
+  width: clamp(168px, 17vw, 252px);
+  min-width: 0;
+}
+.source-label,
+.source-item-label,
+.layer-name,
+.gis-panel-head strong,
+.gis-table-head span {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.gis-actions {
+  order: 3;
+  margin-inline-start: auto;
+  gap: 6px;
+}
+.gis-toggles,
+.gis-pager {
+  gap: 2px;
+}
+.gis-break,
+.gis-alerts:empty,
+.gis-panel[hidden] {
+  display: none;
+}
+.gis-alerts {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px;
+  max-height: 28%;
+  overflow: auto;
+}
+.gis-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--background);
+}
+.gis-panel {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--card);
+}
+.gis-left {
+  width: clamp(248px, 20vw, 316px);
+  border-right: 1px solid var(--border);
+}
+.gis-right {
+  width: clamp(304px, 22vw, 360px);
+  border-left: 1px solid var(--border);
+}
+.gis-center {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.gis-split,
+.gis-map-panel,
+.gis-table-panel {
+  min-height: 0;
+}
+.gis-panel-head,
+.gis-table-head,
+.gis-panel-foot {
+  flex: none;
+  min-height: 40px;
+  padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.gis-panel-head.is-sub {
+  border-block: 1px solid var(--border);
+  background: var(--muted);
+}
+.gis-panel-foot {
+  flex-wrap: wrap;
+  gap: 4px;
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+.gis-panel-foot > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.gis-panel-foot,
+.gis-table-head span,
+.layer-count,
+.inspector-hint,
+.feature-list-empty,
+.feature-row-text small,
+.feature-row-flag,
+.inspector-body h3 span {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.layer-tree {
+  padding: 6px 8px;
+}
+.layer-row {
+  min-height: 30px;
+  padding-inline: 4px;
+}
+.layer-row.is-child {
+  padding-inline-start: 24px;
+}
+.gis-search {
+  padding: 8px 12px;
+}
+.feature-scroll,
+.inspector-scroll {
+  flex: 1;
+  min-height: 0;
+}
+.feature-list,
+.inspector-body {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.feature-row {
+  width: 100%;
+  min-width: 0;
+  justify-content: start;
+  padding: 8px 12px;
+  text-align: start;
+}
+.feature-row[data-hovered]:not(.is-selected),
+.gis-table tbody [data-hovered]:not([aria-selected="true"]) {
+  background: var(--accent);
+}
+.feature-row.is-selected {
+  position: relative;
+}
+.feature-row.is-selected::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 3px;
+  background: var(--primary);
+}
+.feature-row-text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.feature-row-text .mono {
+  font-size: 12px;
+}
+.feature-list-empty,
+.inspector-hint {
+  padding: 24px 8px;
+  text-align: center;
+}
+.kind-icon {
+  display: inline-block;
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.kind-icon.is-point {
+  border-radius: 50%;
+  width: 9px;
+  height: 9px;
+  margin: 2px;
+  background: var(--kind);
+}
+.kind-icon.is-line {
+  height: 3px;
+  margin-block: 5px;
+  transform: rotate(-32deg);
+  background: var(--kind);
+}
+.kind-icon.is-polygon {
+  border: 1.5px solid var(--kind);
+  background: color-mix(in srgb, var(--kind) 22%, transparent);
+}
+.kind-icon.is-mixed {
+  outline: 1px dashed var(--muted-foreground);
+  outline-offset: 2px;
+}
+.kind-icon.is-none {
+  border: 1px dashed var(--muted-foreground);
+}
+.kind-icon.is-invalid {
+  border-radius: 50%;
+  border: 2px solid var(--destructive);
+}
+.inspector-id {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.inspector-actions {
+  padding: 8px;
+  gap: 4px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--border);
+}
+.inspector-body {
+  padding: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.inspector-body h3 {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.inspector-hint {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+}
+.attr-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.attr-list > div {
+  display: grid;
+  grid-template-columns: minmax(72px, 36%) minmax(0, 1fr);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.attr-list dt,
+.attr-list dd {
+  padding: 7px 6px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.attr-list dt {
+  color: var(--muted-foreground);
+  background: var(--muted);
+}
+.attr-list dd[class^="is-"] {
+  font-family: var(--mono);
+}
+.attr-list dd.is-null {
+  color: var(--muted-foreground);
+}
+.attr-list dd.is-error,
+.map-status .is-error {
+  color: var(--destructive);
+}
+.inspector-raw [aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.inspector-raw [aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.inspector-raw .json-view {
+  margin-top: 8px;
+  max-height: 40dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+/* Geometry swatches, coordinates and overlays use the map's own drawing colors. */
+.map-view {
+  position: relative;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--muted);
+}
+.map-view.is-dark,
+.basemap-swatch.is-dark {
+  background: var(--nav-bg);
+}
+.map-canvas {
+  position: absolute;
+  inset: 0;
+}
+.map-controls {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  gap: 6px;
+}
+.map-control-group {
+  display: flex;
+  justify-content: center;
+}
+.basemap-swatch {
+  width: 20px;
+  height: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.basemap-swatch.is-light {
+  background: var(--muted);
+}
+.basemap-swatch.is-raster {
+  background: linear-gradient(135deg, var(--cat-1), var(--card), var(--cat-2));
+}
+.map-status,
+.map-progress,
+.map-empty {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-map-float);
+  background: var(--card);
+  color: var(--muted-foreground);
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.map-status {
+  right: 12px;
+  bottom: 10px;
+  max-width: calc(100% - 144px);
+  white-space: nowrap;
+}
+.map-status > span:empty {
+  display: none;
+}
+.map-status > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-view .maplibregl-ctrl-scale {
+  background: var(--card);
+  color: var(--foreground);
+  border-color: var(--muted-foreground);
+}
+.map-tip {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 3;
+  max-width: min(280px, 80%);
+  padding: 4px 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: var(--foreground);
+  color: var(--background);
+  border-radius: var(--radius);
+  pointer-events: none;
+  font-size: 12px;
+}
+.map-progress {
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.map-empty,
+.map-view .map-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  max-width: calc(100% - 32px);
+}
+.map-empty {
+  padding: 12px 16px;
+  pointer-events: none;
+}
+.map-empty svg {
+  width: 18px;
+  height: 18px;
+}
+.map-progress svg {
+  width: 14px;
+  height: 14px;
+}
+.gis-table {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.gis-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--muted);
+}
+.gis-table th,
+.gis-table td {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gis-table tbody tr {
+  cursor: pointer;
+  scroll-margin-top: 40px;
+}
+.gis-table tbody tr[aria-selected="true"] td:first-child {
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+@media (max-width: 1024px) {
+  .gis-left {
+    width: min(300px, 86vw);
+  }
+  .gis-right {
+    width: min(340px, 92vw);
+  }
+  .gis-sep {
+    display: none;
+  }
+  .gis-toolbar {
+    gap: 6px;
+    padding: 8px;
+  }
+  .gis-title {
+    flex: 1;
+    max-width: none;
+  }
+  .gis-toggles {
+    order: 2;
+  }
+  .gis-break {
+    display: block;
+    flex-basis: 100%;
+    height: 0;
+    order: 3;
+  }
+  .gis-source {
+    order: 4;
+    flex: 1;
+  }
+  .gis-source .source-trigger {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .gis-actions {
+    order: 5;
+    margin-inline-start: 0;
+  }
+}
+@media (max-width: 640px) {
+  .gis-right {
+    width: auto;
+    height: 64dvh;
+    max-height: calc(100dvh - 24px);
+  }
+  .map-status {
+    max-width: calc(100% - 110px);
+  }
+  .map-status > span:nth-child(3) {
+    display: none;
+  }
+}

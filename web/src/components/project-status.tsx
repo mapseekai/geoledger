@@ -4,7 +4,7 @@ import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
 import { call, type Project } from "@/lib/browser-api";
 import { ErrorBox, Modal } from "./common";
 import { Panel, PanelTitle, useAction } from "./resource-shared";
-import { Badge } from "./ui/badge";
+import { Tag } from "./ui/tag";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Field, FieldGroup, FieldLabel } from "./ui/field";
@@ -17,21 +17,22 @@ export function ProjectStatus({ project }: { project: Project }) {
   const owner = project.role === "owner" || project.role === "admin";
   const archived = state === "archived";
   return (
-    <div className="grid gap-6">
-      <Panel toolbar={<PanelTitle title="当前状态" />}>
-        <div className="flex flex-wrap items-center justify-between gap-4 p-6">
-          <div className="grid gap-2">
-            <div>
-              <Badge variant={archived ? "secondary" : "outline"}>
-                {archived ? "已归档" : "活跃"}
-              </Badge>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {archived
-                ? "项目数据与版本已保留，恢复后可继续编辑。"
-                : "项目可正常编辑与发布，归档后保留数据与版本。"}
-            </p>
-          </div>
+    <div className="grid gap-3">
+      <Panel
+        toolbar={
+          <PanelTitle title="当前状态">
+            <Tag color={archived ? "gray" : "green"}>
+              {archived ? "已归档" : "活跃"}
+            </Tag>
+          </PanelTitle>
+        }
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <p className="text-muted-foreground">
+            {archived
+              ? "项目数据与版本已保留，恢复后可继续编辑。"
+              : "项目可正常编辑与发布，归档后保留数据与版本。"}
+          </p>
           <Button
             variant="outline"
             disabled={!owner || task.busy}
@@ -57,8 +58,8 @@ export function ProjectStatus({ project }: { project: Project }) {
         <ErrorBox message={task.error} />
       </Panel>
       <Panel toolbar={<PanelTitle title="删除项目" />}>
-        <div className="flex flex-wrap items-center justify-between gap-4 p-6">
-          <p className="text-sm text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <p className="text-muted-foreground">
             删除后项目从列表移除，操作前需确认项目名称。
           </p>
           <Button
@@ -76,7 +77,7 @@ export function ProjectStatus({ project }: { project: Project }) {
         <DeleteProjectDialog
           project={project}
           close={() => setDeleting(false)}
-          restoreFocus={() => deleteTrigger.current?.focus()}
+          finalFocus={() => deleteTrigger.current}
         />
       )}
     </div>
@@ -85,11 +86,11 @@ export function ProjectStatus({ project }: { project: Project }) {
 function DeleteProjectDialog({
   project,
   close,
-  restoreFocus,
+  finalFocus,
 }: {
   project: Project;
   close: () => void;
-  restoreFocus: () => void;
+  finalFocus: () => HTMLElement | null;
 }) {
   const task = useAction();
   return (
@@ -98,10 +99,7 @@ function DeleteProjectDialog({
       size="sm"
       close={close}
       busy={task.busy}
-      onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        restoreFocus();
-      }}
+      finalFocus={finalFocus}
       footer={
         <>
           <Button
@@ -142,9 +140,9 @@ function DeleteProjectDialog({
           });
         }}
       >
-        <FieldGroup>
+        <FieldGroup density="compact">
           <Field>
-            <FieldLabel htmlFor="confirm-delete">
+            <FieldLabel required htmlFor="confirm-delete">
               删除项目：输入项目名称“{project.name}”确认
             </FieldLabel>
             <Input

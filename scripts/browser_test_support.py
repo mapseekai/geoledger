@@ -1,4 +1,4 @@
-"""Shared sandboxed Chromium configuration for console CI tests."""
+"""Shared sandboxed Chromium configuration and console locators."""
 
 
 def add_browser_arguments(parser):
@@ -15,3 +15,8 @@ def launch_browser(playwright, args):
         chromium_sandbox=True,
         args=['--disable-dev-shm-usage'],
     )
+
+
+def console_dialog(page):
+    """Match the console modal, excluding Base UI toast and combobox dialogs."""
+    return page.get_by_role('dialog').and_(page.locator('[data-slot="dialog-content"]'))

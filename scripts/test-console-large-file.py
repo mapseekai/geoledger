@@ -3,6 +3,7 @@
 import argparse,json,time,uuid,hashlib
 from collections import Counter
 from pathlib import Path
+from browser_test_support import console_dialog
 from playwright.sync_api import sync_playwright,expect
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--url',default='http://localhost:13001');p.add_argument('--api-key-file',required=True);p.add_argument('--chromium',required=True);p.add_argument('--geojson',required=True);p.add_argument('--report',default='/tmp/geoledger-large-file-report.json');p.add_argument('--timeout',type=int,default=900)
@@ -65,8 +66,8 @@ with sync_playwright() as playwright:
    started=time.monotonic();page.get_by_role('button',name='创建',exact=True).click()
    deadline=time.monotonic()+a.timeout
    while time.monotonic()<deadline:
-    if page.get_by_role('dialog').count()==0:break
-    alerts=page.get_by_role('dialog').get_by_role('alert')
+    if console_dialog(page).count()==0:break
+    alerts=console_dialog(page).get_by_role('alert')
     if alerts.count() and alerts.first.inner_text().strip():raise RuntimeError('Upload: '+alerts.first.inner_text())
     page.wait_for_timeout(1000)
    else:raise RuntimeError('Upload exceeded test timeout')

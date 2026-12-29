@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import uuid
+from browser_test_support import console_dialog
 from playwright.sync_api import sync_playwright, expect
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -38,7 +39,7 @@ with sync_playwright() as playwright:
     page.get_by_role('radio',name='上传模式',exact=True).click()
     page.get_by_label('GeoJSON 文件',exact=True).set_input_files(args.geojson)
     page.get_by_role('button',name='创建',exact=True).click()
-    expect(page.get_by_role('dialog')).to_have_count(0,timeout=120000)
+    expect(console_dialog(page)).to_have_count(0,timeout=120000)
     dataset=command({'action':'datasets','project':project})[0]
     assert dataset['geometryType']=='polygon'
     workspace=command({'action':'workspaces','project':project})[0]
@@ -59,10 +60,10 @@ with sync_playwright() as playwright:
     page.get_by_role('button',name='保存',exact=True).click()
     row=page.get_by_role('row').filter(has=page.get_by_role('button',name='行政区面',exact=True))
     row.get_by_role('button',name='删除',exact=True).click()
-    expect(page.get_by_role('dialog')).to_contain_text('保留其他数据集')
+    expect(console_dialog(page)).to_contain_text('保留其他数据集')
     page.get_by_label('输入名称确认删除',exact=True).fill('行政区面')
-    page.get_by_role('dialog').get_by_role('button',name='删除',exact=True).click()
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    console_dialog(page).get_by_role('button',name='删除',exact=True).click()
+    expect(console_dialog(page)).to_have_count(0)
     remaining=command({'action':'datasets','project':project})
     assert [d['id'] for d in remaining]==[points['id']]
     history=command({'action':'history','project':project})
@@ -80,8 +81,8 @@ with sync_playwright() as playwright:
     row=page.get_by_role('row').filter(has=page.get_by_role('link',name=renamed,exact=True))
     row.get_by_role('button',name='删除',exact=True).click()
     page.get_by_label('输入名称确认删除',exact=True).fill(renamed)
-    page.get_by_role('dialog').get_by_role('button',name='删除',exact=True).click()
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    console_dialog(page).get_by_role('button',name='删除',exact=True).click()
+    expect(console_dialog(page)).to_have_count(0)
     assert not any(p['id']==project for p in command({'action':'projects'}))
     assert not errors,errors
     browser.close()

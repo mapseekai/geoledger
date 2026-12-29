@@ -1,9 +1,10 @@
 .graph {
-  --graph-mainline: #a3a3a3;
-  --graph-cyan: #0891b2;
-  --graph-yellow: #eab308;
-  --graph-violet: #7c3aed;
-  --graph-orange: #f97316;
+  container-type: inline-size;
+  --graph-mainline: var(--muted-foreground);
+  --graph-cyan: var(--cat-2);
+  --graph-yellow: var(--cat-3);
+  --graph-violet: var(--cat-5);
+  --graph-orange: var(--primary);
   min-width: 0;
 }
 
@@ -13,23 +14,24 @@
 .reference {
   margin: 0;
   padding: 16px 18px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   font-size: 12px;
 }
 
 .error {
-  color: #b42318;
+  color: var(--destructive);
 }
 
 .graphScroll {
   max-width: 100%;
   overflow-x: auto;
+  scrollbar-width: thin;
   overscroll-behavior-inline: contain;
 }
 
 .canvas {
   position: relative;
-  min-width: 860px;
+  min-width: calc(var(--rail-width) + 960px);
 }
 
 .lines {
@@ -59,8 +61,8 @@
 }
 
 .offPageLabel {
-  fill: var(--text-muted);
-  font: 10px var(--mono);
+  fill: var(--muted-foreground);
+  font: 10px var(--font-mono, monospace);
   stroke: none;
 }
 
@@ -78,16 +80,24 @@
   display: grid;
   grid-template-columns:
     var(--rail-width) minmax(150px, 1.35fr) minmax(130px, 1fr)
-    minmax(100px, 0.75fr) minmax(150px, 0.9fr) minmax(260px, 1.5fr) minmax(
-      155px,
+    minmax(100px, 0.75fr) minmax(150px, 0.9fr) minmax(216px, 1.5fr) minmax(
+      220px,
       1fr
     );
   align-items: center;
   height: var(--row-height);
   min-height: var(--row-height);
-  border-bottom: 1px solid var(--line-soft);
+  border-bottom: 1px solid var(--border);
+  transition: background-color 120ms ease;
 }
 
+.row:not(.columnHeaders):hover {
+  background: color-mix(in oklab, var(--accent) 50%, transparent);
+}
+.row[data-selected="true"] {
+  background: color-mix(in oklab, var(--primary) 6%, transparent);
+  box-shadow: inset 2px 0 var(--primary);
+}
 .row:last-child {
   border-bottom: 0;
 }
@@ -106,33 +116,32 @@
 
 .draft .node {
   border: 2px solid var(--node-color);
-  background: var(--surface);
+  background: var(--card);
 }
 
 .commit {
-  display: grid;
-  grid-template-columns: minmax(44px, auto) minmax(0, 1fr);
+  display: flex;
+  grid-column: 2;
+  justify-content: flex-start;
   gap: 7px;
   min-width: 0;
   padding: 6px 8px;
   border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-2);
+  border-radius: var(--radius-md);
+  color: var(--foreground);
   text-align: left;
-}
-.commit {
-  grid-column: 2;
 }
 
 .message {
   grid-column: 3;
+  padding-inline: 8px;
 }
 
 .row > .meta {
   grid-column: 4;
 }
 
+.row > .draftPage,
 .row > .timestamp {
   grid-column: 5;
 }
@@ -142,17 +151,9 @@
   grid-column: 7;
 }
 
-.draftBase {
-  grid-column: 4 !important;
-}
-
-.draftPage {
-  grid-column: 5 !important;
-}
-
 .commit:hover,
 .commit:focus-visible {
-  background: var(--line-faint);
+  background: var(--muted);
 }
 
 .commit strong {
@@ -160,8 +161,8 @@
   align-items: center;
   gap: 5px;
   min-width: 0;
-  color: var(--text);
-  font: 600 12px var(--mono);
+  color: var(--foreground);
+  font: 600 12px var(--font-mono, monospace);
 }
 
 .commit > span,
@@ -175,39 +176,22 @@
 
 .commit > span,
 .message {
-  color: var(--text-2);
+  color: var(--foreground);
   font-size: 13px;
 }
 
 .meta {
   padding: 0 8px;
-  color: var(--text-muted);
+  color: var(--muted-foreground);
   font-size: 12px;
-}
-
-.headMark {
-  padding: 2px 5px;
-  border-radius: 999px;
-  background: var(--text);
-  color: var(--surface);
-  font: 600 10px var(--mono);
-  font-style: normal;
 }
 
 .source {
   position: relative;
   min-width: 0;
   padding: 6px 8px;
-  color: var(--text-muted);
-  font: 12px var(--mono);
-}
-
-.rowActions {
-  min-width: 0;
-}
-
-.rowActions :global(.row-actions) {
-  flex-wrap: nowrap;
+  color: var(--muted-foreground);
+  font: 12px var(--font-mono, monospace);
 }
 
 .footer {
@@ -215,9 +199,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 18px;
-  border-top: 1px solid var(--line-soft);
-  color: var(--text-muted);
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--muted-foreground);
   font-size: 12px;
 }
 
@@ -231,44 +215,11 @@
   width: 14px;
 }
 
-.paging {
-  display: flex;
-  gap: 6px;
-}
-
-@media (max-width: 640px) {
-  .footer {
-    padding-right: 12px;
-    padding-left: 12px;
-  }
-
-  .canvas {
-    min-width: 720px;
-  }
-
-  .row {
-    grid-template-columns:
-      var(--rail-width) minmax(125px, 1.2fr) minmax(105px, 1fr)
-      minmax(90px, 0.8fr) minmax(130px, 1fr) minmax(260px, 1.5fr) minmax(
-        135px,
-        1fr
-      );
-  }
-
-  .meta {
-    white-space: nowrap;
-  }
-
-  .footer > span {
-    display: none;
-  }
-}
-
 .columnHeaders {
   height: 40px;
   min-height: 40px;
-  background: var(--line-faint);
-  color: var(--text-muted);
+  background: var(--muted);
+  color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 600;
 }
@@ -277,7 +228,85 @@
 }
 .changeCounts {
   grid-column: 6;
+  min-width: 0;
+  scrollbar-width: thin;
   max-height: 56px;
   overflow: auto;
   padding: 2px 8px;
+}
+
+.rowActions {
+  display: flex;
+  min-width: 0;
+  justify-content: flex-end;
+  padding-right: 8px;
+}
+
+@container (max-width:1020px) {
+  .canvas {
+    min-width: calc(var(--rail-width) + 576px);
+  }
+  .row {
+    grid-template-columns:
+      var(--rail-width) minmax(136px, 1fr) minmax(216px, 1.6fr)
+      minmax(224px, 1fr);
+    grid-template-rows: 1fr 1fr;
+  }
+  .columnHeaders {
+    grid-template-rows: 1fr;
+  }
+  .columnHeaders > span:nth-child(4),
+  .columnHeaders > span:nth-child(5),
+  .columnHeaders > span:nth-child(6) {
+    display: none;
+  }
+  .columnHeaders > span:last-child,
+  .rowActions,
+  .source {
+    grid-column: 4;
+    grid-row: 1 / -1;
+  }
+  .log .commit {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .log .message {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .log .row > .meta {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .log .row > .timestamp {
+    grid-column: 4;
+    grid-row: 2;
+  }
+  .log .draft .message {
+    display: none;
+  }
+  .log .source {
+    grid-row: 1;
+    padding-block: 0;
+  }
+  .log .changeCounts {
+    grid-column: 3;
+    grid-row: 2;
+    padding-block: 0;
+    max-height: 1rem;
+  }
+  .log .row > .draftPage {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .footer {
+    padding-inline: 8px;
+  }
+}
+
+@container (max-width:390px) {
+  .footer {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
 }

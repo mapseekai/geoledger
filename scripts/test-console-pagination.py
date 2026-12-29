@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import uuid
 from playwright.sync_api import sync_playwright, expect
-from browser_test_support import add_browser_arguments, launch_browser
+from browser_test_support import console_dialog, add_browser_arguments, launch_browser
 
 
 def main():
@@ -61,7 +61,7 @@ def main():
         page.get_by_role('tab', name='表格', exact=True).click()
         table = page.get_by_role('table', name='工作区列表', exact=True)
         table.get_by_role('button', name='变更', exact=True).click()
-        dialog = page.get_by_role('dialog')
+        dialog = console_dialog(page)
         expect(dialog.locator('.filter-count').first).to_have_text('50')
         expect(dialog.get_by_role('button', name='加载更多', exact=True)).to_have_count(0)
         page.screenshot(path=str(shots / 'diff-exact-terminal.png'), full_page=True)
@@ -79,7 +79,7 @@ def main():
         expect(page.get_by_role('button', name='下一页', exact=True)).to_be_disabled()
         page.screenshot(path=str(shots / 'history-exact-terminal.png'), full_page=True)
         table.get_by_role('row').filter(has=page.get_by_text('r1', exact=True)).get_by_role('button', name='详情', exact=True).click()
-        dialog = page.get_by_role('dialog')
+        dialog = console_dialog(page)
         expect(dialog.locator('.filter-count').first).to_have_text('50')
         expect(dialog.get_by_role('button', name='加载更多', exact=True)).to_have_count(0)
         page.screenshot(path=str(shots / 'commit-exact-terminal.png'), full_page=True)

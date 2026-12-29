@@ -13,8 +13,18 @@ import { ErrorBox, Modal } from "./common";
 import { useAction } from "./resource-shared";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "./ui/field";
-import { ToggleGroup, ToggleGroupItem } from "./ui/toggle-group";
+import {
+  Field,
+  FieldDescription,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "./ui/field";
+import {
+  ButtonRadioGroup,
+  ButtonRadioGroupItem,
+} from "./ui/button-radio-group";
 import {
   Select,
   SelectContent,
@@ -24,6 +34,19 @@ import {
   SelectValue,
 } from "./ui/select";
 
+const sources = [
+  { value: "postgis", label: "纳管已有 PostGIS 表" },
+  { value: "empty", label: "空数据集" },
+];
+const families: { value: GeometryType; label: string }[] = [
+  { value: "point", label: "点（Point / MultiPoint）" },
+  { value: "line", label: "线（LineString / MultiLineString）" },
+  { value: "polygon", label: "面（Polygon / MultiPolygon）" },
+];
+const dimensions = [
+  { value: "2", label: "二维（XY）" },
+  { value: "3", label: "三维（XYZ）" },
+];
 export function CreateDatasetDialog({
   project,
   backend,
@@ -176,13 +199,13 @@ export function CreateDatasetDialog({
         }}
       >
         <fieldset disabled={task.busy || started}>
-          <FieldGroup>
-            <Field>
-              <FieldLabel id="dataset-mode-label">创建方式</FieldLabel>
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                className="w-full"
+          <FieldGroup density="compact">
+            <FieldSet density="compact">
+              <FieldLegend required id="dataset-mode-label" variant="label">
+                创建方式
+              </FieldLegend>
+              <ButtonRadioGroup
+                variant="soft"
                 aria-labelledby="dataset-mode-label"
                 value={mode === "file" ? "file" : "create"}
                 disabled={task.busy || started}
@@ -193,18 +216,18 @@ export function CreateDatasetDialog({
                   setProgress("");
                 }}
               >
-                <ToggleGroupItem value="create" className="flex-1">
-                  <Plus />
+                <ButtonRadioGroupItem value="create" icon={<Plus />}>
                   创建模式
-                </ToggleGroupItem>
-                <ToggleGroupItem value="file" className="flex-1">
-                  <Upload />
+                </ButtonRadioGroupItem>
+                <ButtonRadioGroupItem value="file" icon={<Upload />}>
                   上传模式
-                </ToggleGroupItem>
-              </ToggleGroup>
-            </Field>
+                </ButtonRadioGroupItem>
+              </ButtonRadioGroup>
+            </FieldSet>
             <Field>
-              <FieldLabel htmlFor="dataset-name">名称</FieldLabel>
+              <FieldLabel required htmlFor="dataset-name">
+                名称
+              </FieldLabel>
               <Input
                 id="dataset-name"
                 name="name"
@@ -217,8 +240,11 @@ export function CreateDatasetDialog({
               <Field>
                 <FieldLabel htmlFor="dataset-source">数据来源</FieldLabel>
                 <Select
+                  items={sources}
+                  disabled={task.busy || started}
                   value={mode}
                   onValueChange={(value) => {
+                    if (!value) return;
                     setMode(value);
                     state.current = { offset: 0 };
                     setProgress("");
@@ -229,10 +255,11 @@ export function CreateDatasetDialog({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
-                      <SelectItem value="postgis">
-                        纳管已有 PostGIS 表
-                      </SelectItem>
-                      <SelectItem value="empty">空数据集</SelectItem>
+                      {sources.map(({ value, label }) => (
+                        <SelectItem key={value} value={value}>
+                          {label}
+                        </SelectItem>
+                      ))}
                     </SelectGroup>
                   </SelectContent>
                 </Select>
@@ -256,7 +283,9 @@ export function CreateDatasetDialog({
             {mode === "postgis" ? (
               <>
                 <Field>
-                  <FieldLabel htmlFor="source-schema">Schema</FieldLabel>
+                  <FieldLabel required htmlFor="source-schema">
+                    Schema
+                  </FieldLabel>
                   <Input
                     id="source-schema"
                     name="schema"
@@ -266,7 +295,9 @@ export function CreateDatasetDialog({
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="source-table">数据表</FieldLabel>
+                  <FieldLabel required htmlFor="source-table">
+                    数据表
+                  </FieldLabel>
                   <Input
                     id="source-table"
                     name="table"
@@ -275,7 +306,9 @@ export function CreateDatasetDialog({
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="source-id">主键列</FieldLabel>
+                  <FieldLabel required htmlFor="source-id">
+                    主键列
+                  </FieldLabel>
                   <Input
                     id="source-id"
                     name="idColumn"
@@ -285,7 +318,9 @@ export function CreateDatasetDialog({
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="source-geometry">几何列</FieldLabel>
+                  <FieldLabel required htmlFor="source-geometry">
+                    几何列
+                  </FieldLabel>
                   <Input
                     id="source-geometry"
                     name="geometryColumn"
@@ -299,8 +334,11 @@ export function CreateDatasetDialog({
               <>
                 {mode === "file" && (
                   <Field>
-                    <FieldLabel htmlFor="geojson-file">GeoJSON 文件</FieldLabel>
+                    <FieldLabel required htmlFor="geojson-file">
+                      GeoJSON 文件
+                    </FieldLabel>
                     <Input
+                      aria-describedby="geojson-hint"
                       id="geojson-file"
                       name="file"
                       type="file"
@@ -311,7 +349,7 @@ export function CreateDatasetDialog({
                         setProgress("");
                       }}
                     />
-                    <FieldDescription>
+                    <FieldDescription id="geojson-hint">
                       根据文件内容自动识别几何类型和坐标维度。
                     </FieldDescription>
                   </Field>
@@ -321,23 +359,23 @@ export function CreateDatasetDialog({
                     <Field>
                       <FieldLabel htmlFor="geometry-type">几何类型</FieldLabel>
                       <Select
+                        items={families}
+                        disabled={task.busy || started}
                         value={family}
-                        onValueChange={(v) => setFamily(v as GeometryType)}
+                        onValueChange={(v) => {
+                          if (v) setFamily(v);
+                        }}
                       >
                         <SelectTrigger id="geometry-type">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            <SelectItem value="point">
-                              点（Point / MultiPoint）
-                            </SelectItem>
-                            <SelectItem value="line">
-                              线（LineString / MultiLineString）
-                            </SelectItem>
-                            <SelectItem value="polygon">
-                              面（Polygon / MultiPolygon）
-                            </SelectItem>
+                            {families.map(({ value, label }) => (
+                              <SelectItem key={value} value={value}>
+                                {label}
+                              </SelectItem>
+                            ))}
                           </SelectGroup>
                         </SelectContent>
                       </Select>
@@ -347,16 +385,21 @@ export function CreateDatasetDialog({
                         坐标维度
                       </FieldLabel>
                       <Select
+                        items={dimensions}
+                        disabled={task.busy || started}
                         value={String(dimension)}
-                        onValueChange={(v) => setDimension(Number(v) as 2 | 3)}
+                        onValueChange={(v) => setDimension(v === "3" ? 3 : 2)}
                       >
                         <SelectTrigger id="coordinate-dimension">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
                           <SelectGroup>
-                            <SelectItem value="2">二维（XY）</SelectItem>
-                            <SelectItem value="3">三维（XYZ）</SelectItem>
+                            {dimensions.map(({ value, label }) => (
+                              <SelectItem key={value} value={value}>
+                                {label}
+                              </SelectItem>
+                            ))}
                           </SelectGroup>
                         </SelectContent>
                       </Select>

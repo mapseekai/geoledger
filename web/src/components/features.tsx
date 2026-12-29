@@ -31,18 +31,17 @@ import { readPublication, type Publication } from "@/lib/publication";
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
   ChevronLeft,
   ChevronRight,
-  ChevronsUpDown,
   Crosshair,
   Database,
   GitBranch,
+  GitBranchPlus,
   MapPinned,
   PanelLeft,
   PanelRight,
   Pencil,
-  Plus,
+  MapPinPlus,
   RefreshCw,
   Search,
   Table2,
@@ -61,7 +60,7 @@ import {
 import { Confirm, ErrorBox, Modal, Notice, Tip, useMedia } from "./common";
 import { useUnsavedChanges } from "./unsaved-changes";
 import { PublishDialog } from "./publish-dialog";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 import { MapView, kindColors, type MapHandle } from "./map-view";
 import { short, useAction } from "./resource-shared";
 import { Badge } from "./ui/badge";
@@ -73,22 +72,24 @@ import {
   CollapsibleTrigger,
 } from "./ui/collapsible";
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "./ui/command";
+  Combobox,
+  ComboboxTrigger,
+  ComboboxInput,
+  ComboboxContent,
+  ComboboxList,
+  ComboboxItem,
+} from "./ui/combobox";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
+import { FieldGroup, Field, FieldLabel } from "./ui/field";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+
 import {
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
 } from "./ui/resizable";
-import { ScrollArea, ScrollBar } from "./ui/scroll-area";
+import { ScrollArea } from "./ui/scroll-area";
 import { Separator } from "./ui/separator";
 import { Sheet, SheetContent, SheetTitle } from "./ui/sheet";
 import {
@@ -146,13 +147,13 @@ export function FeatureExplorer({
       active = false;
     };
   }, [project.id, refresh, workspace]);
-  const source = (version: string | undefined) => (
+  const source = (version: string | undefined, narrow: boolean) => (
     <>
       <div className="gis-title">
         <Tip label="返回数据集">
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             onClick={back}
             aria-label="返回数据集"
           >
@@ -197,7 +198,7 @@ export function FeatureExplorer({
         <Tip label="新建工作区">
           <Button
             variant="outline"
-            size="sm"
+            size={narrow ? "icon" : "default"}
             aria-label="新建工作区"
             disabled={!writable || task.busy}
             onClick={() =>
@@ -212,8 +213,8 @@ export function FeatureExplorer({
               })
             }
           >
-            <Plus />
-            <span className="btn-label">新建工作区</span>
+            <GitBranchPlus />
+            {!narrow && "新建工作区"}
           </Button>
         </Tip>
       </div>
@@ -255,108 +256,100 @@ function SourcePicker({
   choose: (id: string) => void;
   lookup: (id: string) => void;
 }) {
-  const [open, setOpen] = useState(false),
-    [search, setSearch] = useState("");
-  const current = workspaces.find((w) => w.id === value);
-  const currentVersion = workspaceVersion ?? current?.version;
+  const [search, setSearch] = useState("");
   const typed = search.trim();
-  const known = !typed || workspaces.some((w) => w.id === typed);
-  const toggle = (next: boolean) => {
-    setOpen(next);
-    if (!next) setSearch("");
-  };
-  const pick = (id: string) => {
-    toggle(false);
-    if (id !== value) choose(id);
-  };
+  const currentVersion =
+    workspaceVersion ?? workspaces.find((w) => w.id === value)?.version;
+  const options = [
+    { id: "", label: "已发布的数据", version: undefined, lookup: false },
+    ...workspaces.map((workspace) => {
+      const version =
+        workspace.id === value ? currentVersion : workspace.version;
+      return {
+        id: workspace.id,
+        label: `工作区 ${workspace.id} v${version}`,
+        version,
+        lookup: false,
+      };
+    }),
+  ];
+  const query = typed.toLowerCase();
+  const matching = options.filter((option) =>
+    option.label.toLowerCase().includes(query),
+  );
+  if (typed && !options.some((option) => option.id === typed)) {
+    matching.push({
+      id: typed,
+      label: `使用工作区 ${typed}`,
+      version: undefined,
+      lookup: true,
+    });
+  }
   return (
-    <Popover open={open} onOpenChange={toggle}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          role="combobox"
-          aria-expanded={open}
-          aria-label="数据来源"
-          data-value={value}
-          disabled={disabled}
-          className="source-trigger"
-        >
-          {value ? <GitBranch /> : <Database />}
-          <span className="source-label">
-            {value
-              ? `工作区 ${short(value)}${currentVersion !== undefined ? ` · v${currentVersion}` : ""}`
-              : "已发布的数据"}
-          </span>
-          <ChevronsUpDown data-icon="inline-end" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="source-menu">
-        <Command>
-          <CommandInput
+    <Combobox
+      disabled={disabled}
+      items={matching}
+      filter={null}
+      itemToStringLabel={(option) => option.label}
+      itemToStringValue={(option) => option.id}
+      isItemEqualToValue={(a, b) => a.id === b.id}
+      value={options.find((option) => option.id === value) ?? null}
+      inputValue={search}
+      onInputValueChange={setSearch}
+      onOpenChange={(open) => {
+        if (!open) setSearch("");
+      }}
+      onValueChange={(option) => {
+        if (!option) return;
+        if (option.lookup) lookup(option.id);
+        else if (option.id !== value) choose(option.id);
+      }}
+    >
+      <ComboboxTrigger
+        aria-label="数据来源"
+        data-value={value}
+        render={<Button variant="field" className="source-trigger" />}
+      >
+        {value ? <GitBranch /> : <Database />}
+        <span className="source-label">
+          {value
+            ? `工作区 ${short(value)}${currentVersion !== undefined ? ` · v${currentVersion}` : ""}`
+            : "已发布的数据"}
+        </span>
+      </ComboboxTrigger>
+      <ComboboxContent align="start" className="w-72">
+        <div className="p-2">
+          <ComboboxInput
             aria-label="工作区标识"
             placeholder="搜索或输入工作区标识"
-            value={search}
-            onValueChange={setSearch}
+            showTrigger={false}
           />
-          <CommandList>
-            <CommandEmpty>没有匹配的来源</CommandEmpty>
-            <CommandGroup>
-              <CommandItem
-                value="已发布的数据 published"
-                onSelect={() => pick("")}
-              >
+        </div>
+        <ComboboxList>
+          {(option: (typeof options)[number]) => (
+            <ComboboxItem density="compact" key={option.id} value={option}>
+              {option.lookup ? (
+                <Search />
+              ) : option.id ? (
+                <GitBranch />
+              ) : (
                 <Database />
-                <span className="source-item-label">已发布的数据</span>
-                <Check className={value ? "invisible" : undefined} />
-              </CommandItem>
-            </CommandGroup>
-            {workspaces.length > 0 && (
-              <CommandGroup heading="工作区">
-                {workspaces.map((w) => (
-                  <CommandItem
-                    key={w.id}
-                    value={`${w.id} v${w.version}`}
-                    onSelect={() => pick(w.id)}
-                  >
-                    <GitBranch />
-                    <span className="source-item-label">
-                      <span className="mono">{short(w.id)}</span>
-                      <small>
-                        v
-                        {w.id === value
-                          ? (workspaceVersion ?? w.version)
-                          : w.version}
-                      </small>
-                    </span>
-                    <Check
-                      className={w.id === value ? undefined : "invisible"}
-                    />
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            )}
-            {!known && (
-              <CommandGroup forceMount>
-                <CommandItem
-                  forceMount
-                  value={`lookup ${typed}`}
-                  onSelect={() => {
-                    toggle(false);
-                    lookup(typed);
-                  }}
-                >
-                  <Search />
-                  <span className="source-item-label">
-                    使用工作区 <span className="mono">{typed}</span>
-                  </span>
-                </CommandItem>
-              </CommandGroup>
-            )}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
+              )}
+              <span className="source-item-label">
+                {option.lookup
+                  ? option.label
+                  : option.id
+                    ? short(option.id)
+                    : "已发布的数据"}
+              </span>
+              {option.version !== undefined && (
+                <small className="mono">v{option.version}</small>
+              )}
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
   );
 }
 
@@ -473,7 +466,7 @@ export function FeatureWorkspace({
   dataset: Dataset;
   workspaceId: string;
   writable: boolean;
-  source: (version: string | undefined) => ReactNode;
+  source: (version: string | undefined, narrow: boolean) => ReactNode;
   alert: ReactNode;
   projectChanged: () => void;
 }) {
@@ -582,7 +575,9 @@ export function FeatureWorkspace({
   });
   const togglePageFullscreen = () => {
     // oxlint-disable-next-line typescript/no-floating-promises -- fullscreen helpers catch browser rejections internally.
-    void toggleFullscreen(body, () => toast.error("无法切换全屏，请重试。"));
+    void toggleFullscreen(body, () =>
+      toast.add({ title: "无法切换全屏，请重试。", type: "error" }),
+    );
   };
   const showLeft = narrow ? drawer === "left" : left;
   const showRight = narrow ? drawer === "right" : right;
@@ -611,7 +606,7 @@ export function FeatureWorkspace({
       busy={busy}
       more={!!layerState.next}
       loadMore={() => {
-        load(true).catch(() => toast.error("加载失败"));
+        load(true).catch(() => toast.add({ title: "加载失败", type: "error" }));
       }}
       reload={reload}
       close={closeDrawer}
@@ -646,7 +641,7 @@ export function FeatureWorkspace({
   return (
     <>
       <header className="gis-toolbar">
-        {source(version)}
+        {source(version, narrow)}
         <Badge
           variant="outline"
           className="revision-tag"
@@ -658,7 +653,7 @@ export function FeatureWorkspace({
           <Tip label="添加要素">
             <Button
               variant="outline"
-              size="sm"
+              size={narrow ? "icon" : "default"}
               aria-label="添加要素"
               disabled={!canEdit}
               onClick={() => {
@@ -667,13 +662,12 @@ export function FeatureWorkspace({
                 setEdit("new");
               }}
             >
-              <Plus />
-              <span className="btn-label">添加要素</span>
+              <MapPinPlus />
+              {!narrow && "添加要素"}
             </Button>
           </Tip>
           {workspaceId && (
             <Button
-              size="sm"
               disabled={
                 !writable ||
                 (status !== "open" && !pending) ||
@@ -696,7 +690,6 @@ export function FeatureWorkspace({
         <div className="gis-toggles" role="group" aria-label="面板">
           <Tip label="图层与要素">
             <Toggle
-              size="sm"
               pressed={showLeft}
               aria-label="图层与要素"
               onPressedChange={(on) =>
@@ -708,7 +701,6 @@ export function FeatureWorkspace({
           </Tip>
           <Tip label="属性表">
             <Toggle
-              size="sm"
               pressed={table}
               aria-label="属性表"
               onPressedChange={setTable}
@@ -718,7 +710,6 @@ export function FeatureWorkspace({
           </Tip>
           <Tip label="要素信息">
             <Toggle
-              size="sm"
               pressed={showRight}
               aria-label="要素信息"
               onPressedChange={(on) =>
@@ -799,10 +790,7 @@ export function FeatureWorkspace({
             </ResizablePanel>
             {table && (
               <>
-                <ResizableHandle
-                  className="gis-split-handle"
-                  aria-label="调整属性表高度"
-                />
+                <ResizableHandle withHandle aria-label="调整属性表高度" />
                 <ResizablePanel
                   id="table"
                   defaultSize={240}
@@ -845,7 +833,7 @@ export function FeatureWorkspace({
               <SheetContent
                 side="left"
                 container={body}
-                showCloseButton={false}
+                hideClose
                 aria-describedby={undefined}
                 className="gis-panel gis-left"
               >
@@ -860,7 +848,7 @@ export function FeatureWorkspace({
               <SheetContent
                 side={phone ? "bottom" : "right"}
                 container={body}
-                showCloseButton={false}
+                hideClose
                 aria-describedby={undefined}
                 className="gis-panel gis-right"
               >
@@ -927,7 +915,11 @@ export function FeatureWorkspace({
               });
               setRemove(undefined);
               setSelectedId(undefined);
-              toast.success("已删除要素", { description: remove.id });
+              toast.add({
+                title: "已删除要素",
+                type: "success",
+                description: remove.id,
+              });
               reload();
             })
           }
@@ -1057,8 +1049,7 @@ function LayerPanel({
             checked={all}
             disabled={!present.length}
             onCheckedChange={(checked) => {
-              const on = checked === true;
-              setVisible({ point: on, line: on, polygon: on });
+              setVisible({ point: checked, line: checked, polygon: checked });
             }}
           />
           <Database size={14} aria-hidden="true" />
@@ -1070,7 +1061,7 @@ function LayerPanel({
             <Checkbox
               checked={visible[kind]}
               onCheckedChange={(checked) =>
-                setVisible({ ...visible, [kind]: checked === true })
+                setVisible({ ...visible, [kind]: checked })
               }
             />
             <Swatch kind={kind} />
@@ -1093,27 +1084,35 @@ function LayerPanel({
           </Button>
         </Tip>
       </div>
-      <div className="search gis-search">
-        <Search size={15} aria-hidden="true" />
-        <Input
-          type="search"
-          aria-label="搜索要素"
-          placeholder="搜索标识或属性"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+      <div className="gis-search">
+        <InputGroup>
+          <InputGroupAddon>
+            <Search size={15} aria-hidden="true" />
+          </InputGroupAddon>
+          <InputGroupInput
+            type="search"
+            aria-label="搜索要素"
+            placeholder="搜索标识或属性"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </InputGroup>
       </div>
       <ScrollArea className="feature-scroll">
         <ul className="feature-list" ref={list} aria-label="要素列表">
           {rows.map((item) => (
             <li key={item.id}>
               <Button
-                variant="ghost"
+                variant="row"
+                size="content"
+                motion="none"
+                selected={item.id === selectedId}
+                data-hovered={item.index === hovered || undefined}
                 data-id={item.id}
-                className={cn("feature-row", {
-                  "is-selected": item.id === selectedId,
-                  "is-hovered": item.index === hovered,
-                })}
+                className={cn(
+                  "feature-row",
+                  item.id === selectedId && "is-selected",
+                )}
                 aria-current={item.id === selectedId ? "true" : undefined}
                 onClick={() => select(item)}
                 onMouseEnter={() =>
@@ -1123,7 +1122,9 @@ function LayerPanel({
               >
                 <KindIcon item={item} />
                 <span className="feature-row-text">
-                  <span className="mono">{item.id}</span>
+                  <span className="mono" title={item.id}>
+                    {item.id}
+                  </span>
                   {item.label && <small>{item.label}</small>}
                 </span>
                 {(item.kind === "none" || item.kind === "invalid") && (
@@ -1230,9 +1231,8 @@ function Inspector({
           编辑
         </Button>
         <Button
-          variant="outline"
+          variant="destructive"
           size="sm"
-          className="is-danger"
           disabled={!canEdit}
           onClick={remove}
         >
@@ -1300,15 +1300,11 @@ function Inspector({
             </dl>
           </section>
           <Collapsible className="inspector-raw">
-            <CollapsibleTrigger asChild>
-              <Button
-                variant="ghost"
-                size="xs"
-                className="inspector-raw-trigger"
-              >
-                <ChevronRight />
-                GeoJSON
-              </Button>
+            <CollapsibleTrigger
+              render={<Button tone="muted" variant="ghost" size="sm" />}
+            >
+              <ChevronRight />
+              GeoJSON
             </CollapsibleTrigger>
             <CollapsibleContent>
               <pre className="json-view">{pretty(item.raw)}</pre>
@@ -1433,57 +1429,55 @@ function AttributeTable({
           <X />
         </Button>
       </div>
-      <ScrollArea className="gis-table-scroll">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>要素标识</TableHead>
-              <TableHead>几何</TableHead>
-              {columns.map((c) => (
-                <TableHead key={c} title={c}>
-                  {c}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody ref={body}>
-            {rows.map((item) => {
-              const values = new Map(item.properties.map((p) => [p.key, p]));
-              return (
-                <TableRow
-                  key={item.id}
-                  data-id={item.id}
-                  className={`${item.id === selectedId ? "is-selected" : ""}${item.index === hovered ? " is-hovered" : ""}`}
-                  aria-selected={item.id === selectedId}
-                  onClick={() => select(item)}
-                  onMouseEnter={() =>
-                    setHovered(item.bounds ? item.index : undefined)
-                  }
-                  onMouseLeave={() => setHovered(undefined)}
-                >
-                  <TableCell className="mono">{item.id}</TableCell>
-                  <TableCell>{kindLabels[item.kind]}</TableCell>
-                  {columns.map((c) => {
-                    const v = values.get(c);
-                    return (
-                      <TableCell
-                        key={c}
-                        className={
-                          v && v.kind !== "string" ? "mono" : undefined
-                        }
-                        title={v?.value}
-                      >
-                        {v?.value ?? ""}
-                      </TableCell>
-                    );
-                  })}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-        <ScrollBar orientation="horizontal" />
-      </ScrollArea>
+      <Table containerClassName="min-h-0 flex-1 overflow-auto">
+        <TableHeader>
+          <TableRow>
+            <TableHead>要素标识</TableHead>
+            <TableHead>几何</TableHead>
+            {columns.map((c) => (
+              <TableHead key={c} title={c}>
+                {c}
+              </TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody ref={body}>
+          {rows.map((item) => {
+            const values = new Map(item.properties.map((p) => [p.key, p]));
+            return (
+              <TableRow
+                key={item.id}
+                data-id={item.id}
+                data-state={item.id === selectedId ? "selected" : undefined}
+                data-hovered={item.index === hovered || undefined}
+                aria-selected={item.id === selectedId}
+                onClick={() => select(item)}
+                onMouseEnter={() =>
+                  setHovered(item.bounds ? item.index : undefined)
+                }
+                onMouseLeave={() => setHovered(undefined)}
+              >
+                <TableCell className="mono" title={item.id}>
+                  {item.id}
+                </TableCell>
+                <TableCell>{kindLabels[item.kind]}</TableCell>
+                {columns.map((c) => {
+                  const v = values.get(c);
+                  return (
+                    <TableCell
+                      key={c}
+                      className={v && v.kind !== "string" ? "mono" : undefined}
+                      title={v?.value}
+                    >
+                      {v?.value ?? ""}
+                    </TableCell>
+                  );
+                })}
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
     </>
   );
 }
@@ -1525,64 +1519,75 @@ export function FeatureEditor({
               assertGeometryType(geometry, geometryType);
               assertCoordinateDimension(geometry, coordinateDimension);
               await save(id, raw);
-              toast.success("已保存到工作区");
+              toast.add({ title: "已保存到工作区", type: "success" });
               unsaved.markSaved();
               close();
             });
           }}
         >
           <fieldset disabled={task.busy}>
-            <Label htmlFor="feature-id">要素标识</Label>
-            <Input
-              id="feature-id"
-              name="id"
-              required
-              maxLength={256}
-              defaultValue={feature === "new" ? "" : feature.id}
-              readOnly={feature !== "new"}
-            />
-            <Label htmlFor="geojson">GeoJSON</Label>
-            <Textarea
-              className="code-editor"
-              id="geojson"
-              name="geojson"
-              required
-              rows={14}
-              spellCheck={false}
-              defaultValue={
-                feature === "new"
-                  ? JSON.stringify(
-                      {
-                        type: "Feature",
-                        properties: {},
-                        geometry: {
-                          point: { type: "Point", coordinates: [104, 35] },
-                          line: {
-                            type: "LineString",
-                            coordinates: [
-                              [104, 35],
-                              [105, 36],
-                            ],
+            <FieldGroup density="compact">
+              <Field>
+                <FieldLabel required htmlFor="feature-id">
+                  要素标识
+                </FieldLabel>
+                <Input
+                  id="feature-id"
+                  name="id"
+                  required
+                  maxLength={256}
+                  defaultValue={feature === "new" ? "" : feature.id}
+                  readOnly={feature !== "new"}
+                />
+              </Field>
+              <Field>
+                <FieldLabel required htmlFor="geojson">
+                  GeoJSON
+                </FieldLabel>
+                <Textarea
+                  density="compact"
+                  className="code-editor"
+                  id="geojson"
+                  name="geojson"
+                  required
+                  rows={14}
+                  spellCheck={false}
+                  defaultValue={
+                    feature === "new"
+                      ? JSON.stringify(
+                          {
+                            type: "Feature",
+                            properties: {},
+                            geometry: {
+                              point: { type: "Point", coordinates: [104, 35] },
+                              line: {
+                                type: "LineString",
+                                coordinates: [
+                                  [104, 35],
+                                  [105, 36],
+                                ],
+                              },
+                              polygon: {
+                                type: "Polygon",
+                                coordinates: [
+                                  [
+                                    [104, 35],
+                                    [105, 35],
+                                    [105, 36],
+                                    [104, 35],
+                                  ],
+                                ],
+                              },
+                            }[geometryType],
                           },
-                          polygon: {
-                            type: "Polygon",
-                            coordinates: [
-                              [
-                                [104, 35],
-                                [105, 35],
-                                [105, 36],
-                                [104, 35],
-                              ],
-                            ],
-                          },
-                        }[geometryType],
-                      },
-                      null,
-                      2,
-                    )
-                  : pretty(feature.geojson)
-              }
-            />
+                          null,
+                          2,
+                        )
+                      : pretty(feature.geojson)
+                  }
+                />
+              </Field>
+            </FieldGroup>{" "}
           </fieldset>
           <ErrorBox message={task.error} />
           <div className="form-actions">

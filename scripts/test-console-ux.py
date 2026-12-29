@@ -4,6 +4,7 @@ import argparse
 import json
 import uuid
 from pathlib import Path
+from browser_test_support import console_dialog
 from playwright.sync_api import sync_playwright, expect, Error as PlaywrightError
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--url', required=True)
@@ -41,7 +42,7 @@ with sync_playwright() as p:
             goto('/' + route + ('?project=' + project if route in ['datasets', 'access'] else ''))
             trigger = page.get_by_role('button', name=label, exact=True)
             trigger.click()
-            dialog = page.get_by_role('dialog')
+            dialog = console_dialog(page)
             expect(dialog).to_be_visible()
             dialog.press('Escape')
             expect(dialog).to_have_count(0)
@@ -69,13 +70,13 @@ with sync_playwright() as p:
     page.get_by_role('button', name='创建数据集', exact=True).click()
     page.get_by_label('名称', exact=True).fill('UX points')
     page.get_by_role('button', name='创建', exact=True).click()
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     page.get_by_role('button', name='UX points', exact=True).click()
     page.get_by_role('button', name='新建工作区', exact=True).click()
     expect(page.get_by_role('heading', level=1)).to_be_attached()
     trigger = page.get_by_role('button', name='添加要素', exact=True)
     trigger.click()
-    dialog = page.get_by_role('dialog')
+    dialog = console_dialog(page)
     identity = page.get_by_label('要素标识', exact=True)
     editor = page.get_by_label('GeoJSON', exact=True)
     identity.fill('ux-one')
@@ -98,13 +99,13 @@ with sync_playwright() as p:
     report['dirty']['reload_cancel_retains_text'] = True
     for dismiss in ['overlay', 'escape', 'cancel', 'close']:
         if dismiss == 'overlay':
-            page.locator('[data-slot=dialog-overlay], [data-slot=sheet-overlay]').click(position={'x': 5, 'y': 5})
+            page.locator('[data-slot=dialog-overlay]').click(position={'x': 5, 'y': 5})
         elif dismiss == 'escape':
             dialog.press('Escape')
         elif dismiss == 'cancel':
             dialog.get_by_role('button', name='取消', exact=True).click()
         else:
-            dialog.get_by_role('button', name='Close', exact=True).click()
+            dialog.get_by_role('button', name='关闭对话框', exact=True).click()
         alert = page.get_by_role('alertdialog', name='放弃未保存的修改？')
         expect(alert).to_be_visible()
         page.screenshot(path=str(shots / ('dirty-' + dismiss + '.png')))

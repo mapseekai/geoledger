@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import time
 import uuid
+from browser_test_support import console_dialog
 from playwright.sync_api import sync_playwright, expect
 
 p = argparse.ArgumentParser(description=__doc__)
@@ -71,9 +72,9 @@ with sync_playwright() as playwright:
         page.get_by_label("GeoJSON 文件", exact=True).set_input_files(a.geojson, timeout=240000)
         phase = time.monotonic()
         page.get_by_role("button", name="创建", exact=True).click()
-        while page.get_by_role("dialog").count():
+        while console_dialog(page).count():
             sample_memory()
-            for alert in page.get_by_role("dialog").get_by_role("alert").all():
+            for alert in console_dialog(page).get_by_role("alert").all():
                 if alert.inner_text().strip():
                     raise RuntimeError(alert.inner_text())
             if time.monotonic() - phase > a.timeout:

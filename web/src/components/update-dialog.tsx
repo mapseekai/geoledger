@@ -20,7 +20,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 import { ChangeList } from "./change-list";
 import {
   DiffStat,
@@ -33,6 +33,7 @@ import {
   RelativeTime,
 } from "./common";
 import { short } from "./resource-shared";
+import { Tag } from "./ui/tag";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import {
@@ -147,7 +148,7 @@ export function UpdateDialog({
         head: data.head,
         edits: [],
       });
-      toast.success(`已更新到 r${result.baseRevision}`);
+      toast.add({ type: "success", title: `已更新到 r${result.baseRevision}` });
       complete(result.baseRevision);
     } catch (cause) {
       setSubmitError(cause instanceof Error ? cause.message : "更新失败");
@@ -164,28 +165,26 @@ export function UpdateDialog({
       busy={busy}
       close={close}
       meta={
-        <Badge variant="outline" className="meta-chip">
-          <span className="mono">{short(workspace.id)}</span>
+        <Badge variant="outline" className="max-w-full">
+          <span className="font-mono">{short(workspace.id)}</span>
         </Badge>
       }
       footer={
         <>
           <FooterStart>
-            {data && !upToDate && (
-              <span className="footer-note">
-                {data.conflicts ? (
-                  <span className="text-warning">
-                    <TriangleAlert aria-hidden="true" />
-                    {count(data.conflicts)} 个冲突
-                  </span>
-                ) : (
-                  <span className="text-success">
-                    <CircleCheck aria-hidden="true" />
-                    可直接更新
-                  </span>
-                )}
-              </span>
-            )}
+            {data &&
+              !upToDate &&
+              (data.conflicts ? (
+                <span className="inline-flex items-center gap-1 text-warning">
+                  <TriangleAlert aria-hidden="true" />
+                  {count(data.conflicts)} 个冲突
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 text-success">
+                  <CircleCheck aria-hidden="true" />
+                  可直接更新
+                </span>
+              ))}
           </FooterStart>
           <Button variant="outline" disabled={busy} onClick={close}>
             {upToDate ? "关闭" : "取消"}
@@ -204,7 +203,7 @@ export function UpdateDialog({
                 }}
                 disabled={busy}
               >
-                {busy ? <RefreshCw className="spin" /> : <RefreshCw />}
+                {busy ? <RefreshCw className="animate-spin" /> : <RefreshCw />}
                 更新到 r{data.head}
               </Button>
             ))}
@@ -221,14 +220,14 @@ export function UpdateDialog({
         <div className="dialog-stack">
           <div className="rev-summary">
             <div className="rev-flow">
-              <Badge variant="outline" className="revision-tag">
+              <Tag numeric color="gray">
                 r{workspace.baseRevision}
-              </Badge>
+              </Tag>
               <ArrowRight aria-hidden="true" />
-              <Badge variant="outline" className="revision-tag is-head">
+              <Tag numeric variant="solid">
                 r{data.head}
-              </Badge>
-              <span className="muted">
+              </Tag>
+              <span className="text-muted-foreground">
                 {count(data.commits.length)}
                 {data.more ? "+" : ""} 个版本
               </span>
@@ -277,9 +276,9 @@ function UpstreamCommit({
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger className="commit-row">
           <ChevronRight className="change-chevron" aria-hidden="true" />
-          <Badge variant="outline" className="revision-tag">
+          <Tag numeric color="gray">
             r{commit.revision}
-          </Badge>
+          </Tag>
           <span className="commit-message">{commit.message}</span>
           <span className="commit-meta">
             <span>{commit.subject}</span>

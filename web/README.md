@@ -31,7 +31,7 @@ node --version
 npm --version
 ```
 
-依赖以 `package-lock.json` 为安装依据。技术栈为 Next.js 16.4、React 19.3、TypeScript 7、Tailwind CSS 4.3，组件采用 shadcn/ui 源码与 Radix、cmdk、react-resizable-panels，图标为 lucide。
+依赖以 `package-lock.json` 为安装依据。技术栈为 Next.js 16.5、React 19.3、TypeScript 7、Tailwind CSS 4.3，交互组件使用 Mapseek UI 的 Base UI 版本（`@base-ui/react`），面板分割使用 react-resizable-panels。
 
 ## 本地启动
 
@@ -107,7 +107,7 @@ GeoJSON 文件上传专项浏览器验证：`python3 scripts/test-console-upload
 
 `npm --prefix web run lint` 使用 Oxlint，并通过 `.oxlintrc.json` 注册 `@shadcn/lint`。组件目录、导入别名和 Tailwind 主题从 `components.json` 自动发现。六条设计规则均作为错误启用，检查未知 class、主题颜色、任意值、组件样式契约、内联样式和静态 class。命令同时拒绝警告，并由 CI 的 Web 检查执行。组件可接受的手写 CSS 类逐项记录在 `no-restyle.contracts` 中，新增样式需先确认 CSS 定义和使用范围。
 
-基础 `src/components/ui/` 组件负责自身样式，按上游建议豁免样式覆盖、任意值和静态 class 检查，继续检查主题颜色及未知 class。`conflict-resolution.tsx` 和 `version-graph.tsx` 使用编译生成类名的 CSS Modules，豁免静态 class 解析；版本图仅允许动态 `left`/`background`，进度条仅允许动态 `transform`。动画工具类由 `tw-animate-css` 提供，全局 CSS 保留减少动态效果的系统偏好适配。规则说明见 [可用规则](https://github.com/shadcn-ui/lint#rules)，配置示例见 [设计系统规则](https://github.com/shadcn-ui/lint/blob/main/docs/design-systems.md)。
+基础 `src/components/ui/` 组件负责自身样式，按上游建议豁免样式覆盖、任意值和静态 class 检查，继续检查主题颜色及未知 class。`conflict-resolution.tsx` 和 `version-graph.tsx` 使用编译生成类名的 CSS Modules，豁免静态 class 解析；版本图仅允许动态 `left`/`background`。动画工具类由 `tw-animate-css` 提供，全局 CSS 保留减少动态效果的系统偏好适配。规则说明见 [可用规则](https://github.com/shadcn-ui/lint#rules)，配置示例见 [设计系统规则](https://github.com/shadcn-ui/lint/blob/main/docs/design-systems.md)。
 
 ### 生产运行
 
@@ -141,8 +141,9 @@ docker compose up --build -d
 | `src/components` | 页面交互，通过 HTTP 调用业务接口 |
 | `src/components/map-view.tsx` | MapLibre 地图画布、地图控件、底图切换与要素高亮 |
 | `src/lib/map.ts` | 图层模型：几何分类、范围、属性展示、搜索与分页（纯函数，有单元测试） |
-| `src/components/ui` | 可维护、可定制的 shadcn/ui 源组件（页面控件统一使用这些组件） |
-| `src/app/globals.css` | 主题、布局与响应式样式 |
+| `src/components/ui` | Mapseek UI 基础组件，统一处理控件交互和外观 |
+| `src/components/blocks/map-controls` | Mapseek UI 地图控件，通过回调接入 MapLibre |
+| `src/app/globals.css` | 主题与通用布局，按功能引入 shell、resources、gis 和 revisions 样式 |
 
 版本号在浏览器请求中用十进制字符串表达，服务端转换为 bigint。GeoJSON 使用原始文本和 lossless-json，保留大整数精度；数据集要素在 MapLibre GL JS 地图工作区中按需加载与渲染（WGS 84），默认使用本地纯色底图，可离线使用；认证会话和发布恢复行为见 [控制台教程](../docs/console.md#发布结果确认与恢复)。
 
@@ -150,13 +151,15 @@ docker compose up --build -d
 
 ## 界面设计
 
-控制台采用管理后台布局：深色侧边导航展示项目上下文、数据管理与系统管理分组、服务状态和当前会话；顶部提供面包屑与连接状态，内容区使用统计卡片、项目上下文卡片和表格面板组织操作。
+控制台沿用 GeoLedger 配色和字体，布局与组件用法参考 [Mapseek UI DESIGN.md](https://github.com/mapseekai/mapseek-ui/blob/7e6d67455aed5be8776ab0c9f0f2bce01299c923/DESIGN.md)。深色侧栏提供导航、服务状态和会话操作。顶部面包屑标明当前位置，项目切换入口显示当前项目，项目页同时展示版本和角色。
+
+新增控件先查 `src/components/ui` 和 `src/components/blocks`。`components.json` 配置了 `@mapseek` 注册表和 `base-lyra` 风格。优先通过组件属性表达尺寸、外观和状态，在业务组件中组合表单、工具栏和对话框。同步上游时保留中文无障碍名称、全屏地图的弹层容器，以及窄屏下保持表单输入的行为。
 
 数据集要素页采用 GIS 工作台布局：顶部工具栏放置数据来源、工作区与编辑操作；左侧“图层与要素”面板含图层树（按点、线、面分类显示与图例）、搜索和要素列表；中间为占满内容区的地图；右侧“要素信息”面板显示所选要素的属性、几何信息和 GeoJSON 原文，未选择时显示图层信息；底部属性表可开关，可拖动或用键盘调整高度。地图、列表和属性表的选中与悬停相互联动。地图控件包括放大、缩小、缩放至图层、全屏、底图切换（浅色、深色，及配置后的在线地图）、比例尺和光标经纬度。平板与手机上，左右面板改为抽屉（Sheet），要素信息在手机上以底部面板展示。
 
 界面以中性灰白为底色，GeoLedger 橙色为强调色，文字与实心按钮使用深橙 `#cc3a05`。表格提供清晰的行分隔、悬停反馈和操作菜单；手机布局采用抽屉导航和自适应工具栏。
 
-Inter 与 Newsreader 字体本地打包，中文衬线采用系统字体。[GeoLedger SVG 标志](public/logo.svg) 用于登录页、导航和浏览器图标，深色背景中主体跟随文字颜色。相关主题实现见 `src/app/globals.css`，组件和字体许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+Inter 字体随程序打包，中文采用系统字体。[GeoLedger SVG 标志](public/logo.svg) 用于登录页、导航和浏览器图标，深色背景中主体跟随文字颜色。相关主题实现见 `src/app/globals.css`，组件和字体许可见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
 按数据集变更统计的浏览器验证使用 `scripts/test-console-changes.py`，参数与上传专项验证相同，覆盖多数据集、跨分页统计、工作区版本图表头、工作区表格和版本历史。
 

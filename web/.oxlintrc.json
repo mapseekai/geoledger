@@ -8,23 +8,11 @@
         "contracts": [
           {
             "pattern": "^Alert$",
-            "allow": [
-              "layout",
-              "alert",
-              "is-muted",
-              "is-success",
-              "is-warning",
-              "map-overlay",
-              "notice"
-            ]
+            "allow": ["layout", "alert", "map-overlay", "notice"]
           },
           {
             "pattern": "^AlertDialogContent$",
             "allow": ["layout", "gl-dialog", "is-alert", "is-sm"]
-          },
-          {
-            "pattern": "^AlertDialogDescription$",
-            "allow": ["layout", "gl-dialog-text"]
           },
           {
             "pattern": "^AlertDialogFooter$",
@@ -38,52 +26,21 @@
             "pattern": "^Badge$",
             "allow": [
               "layout",
-              "behind-badge",
-              "code-tag",
-              "head-badge",
               "is-added",
-              "is-conflict-attributes",
-              "is-conflict-both",
-              "is-conflict-deleted-current",
-              "is-conflict-deleted-draft",
-              "is-conflict-feature",
-              "is-conflict-geometry",
-              "is-conflict-stale",
               "is-deleted",
-              "is-head",
               "is-modified",
-              "is-offline",
-              "is-online",
-              "kind-badge",
               "meta-chip",
-              "revision-tag",
-              "status-badge",
-              "status-pill",
-              "tone-brand",
-              "tone-info",
-              "tone-neutral",
-              "tone-success",
-              "version-tag"
+              "revision-tag"
             ]
           },
           {
             "pattern": "^Button$",
             "allow": [
               "layout",
-              "alert-action",
               "break-all",
-              "copy-button",
-              "disclosure",
               "feature-row",
-              "inspector-raw-trigger",
-              "is-attention",
-              "is-danger",
-              "is-hovered",
               "is-selected",
               "load-more",
-              "login-submit",
-              "mobile-close",
-              "mobile-menu",
               "name-link",
               "p-0",
               "source-trigger",
@@ -111,10 +68,6 @@
             "allow": ["layout", "gl-dialog-header"]
           },
           {
-            "pattern": "^DropdownMenuContent$",
-            "allow": ["layout", "basemap-menu", "menu"]
-          },
-          {
             "pattern": "^Input$",
             "allow": ["layout", "mono"]
           },
@@ -124,11 +77,7 @@
           },
           {
             "pattern": "^PopoverContent$",
-            "allow": ["layout", "gap-2", "source-menu", "p-0"]
-          },
-          {
-            "pattern": "^ResizableHandle$",
-            "allow": ["layout", "gis-split-handle"]
+            "allow": ["layout", "gap-2", "p-0"]
           },
           {
             "pattern": "^ResizablePanel$",
@@ -140,16 +89,7 @@
           },
           {
             "pattern": "^ScrollArea$",
-            "allow": [
-              "layout",
-              "feature-scroll",
-              "gis-table-scroll",
-              "inspector-scroll"
-            ]
-          },
-          {
-            "pattern": "^SelectContent$",
-            "allow": ["layout", "menu"]
+            "allow": ["layout", "feature-scroll", "inspector-scroll"]
           },
           {
             "pattern": "^Separator$",
@@ -165,10 +105,8 @@
               "gl-dialog",
               "is-lg",
               "is-md",
-              "is-sheet",
               "is-sm",
-              "is-xl",
-              "sidebar"
+              "is-xl"
             ]
           },
           {
@@ -185,7 +123,7 @@
           },
           {
             "pattern": "^Table$",
-            "allow": ["layout", "summary-table", "diff-table"]
+            "allow": ["layout", "diff-table"]
           },
           {
             "pattern": "^TableCaption$",
@@ -199,10 +137,8 @@
               "is-added",
               "is-deleted",
               "is-modified",
-              "message-cell",
               "mono",
               "muted",
-              "num",
               "is-old",
               "is-new"
             ]
@@ -213,26 +149,15 @@
           },
           {
             "pattern": "^TableRow$",
-            "allow": ["layout", "is-hovered", "is-selected", "total-row"]
+            "allow": ["layout", "is-selected"]
           },
           {
             "pattern": "^Textarea$",
             "allow": ["layout", "code-editor"]
           },
           {
-            "pattern": "^ToggleGroup$",
-            "allow": ["layout", "filter-group"]
-          },
-          {
             "pattern": "^Card$",
-            "allow": [
-              "layout",
-              "panel",
-              "account-profile",
-              "stat-card",
-              "context-card",
-              "login-card"
-            ]
+            "allow": ["layout", "panel", "context-card"]
           },
           {
             "pattern": "^CardHeader$",
@@ -241,6 +166,14 @@
           {
             "pattern": "^CardContent$",
             "allow": ["layout", "panel-content"]
+          },
+          {
+            "pattern": "^DialogBody$",
+            "allow": ["layout", "gl-dialog-body"]
+          },
+          {
+            "pattern": "^DialogFooter$",
+            "allow": ["layout", "gl-dialog-footer"]
           }
         ]
       }
@@ -258,17 +191,6 @@
         "shadcn/no-restyle": "off",
         "shadcn/no-arbitrary-values": "off",
         "shadcn/require-static-classes": "off"
-      }
-    },
-    {
-      "files": ["src/components/ui/progress.tsx"],
-      "rules": {
-        "shadcn/no-inline-styles": [
-          "error",
-          {
-            "allow": ["transform"]
-          }
-        ]
       }
     },
     {

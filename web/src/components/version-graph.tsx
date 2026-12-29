@@ -17,6 +17,8 @@ import {
   type ReactNode,
 } from "react";
 import { ErrorBox, Loading, RelativeTime } from "./common";
+import { Tag } from "./ui/tag";
+import { ButtonGroup } from "./ui/button-group";
 import { Button } from "./ui/button";
 import { Popover, PopoverTrigger, PopoverContent } from "./ui/popover";
 import styles from "./version-graph.module.css";
@@ -178,7 +180,12 @@ export function VersionGraph({
       ) : !graphRows.length ? (
         <p className={styles.empty}>暂无版本</p>
       ) : (
-        <div className={styles.graphScroll}>
+        <div
+          className={styles.graphScroll}
+          tabIndex={0}
+          role="region"
+          aria-label="版本分支与变更"
+        >
           <div
             className={styles.canvas}
             style={
@@ -281,6 +288,7 @@ export function VersionGraph({
                   return (
                     <li
                       className={`${styles.row} ${styles.draft}`}
+                      data-selected={selected?.id === row.workspace.id}
                       key={row.id}
                     >
                       <span
@@ -290,7 +298,7 @@ export function VersionGraph({
                             left: branchX,
                             "--node-color":
                               node.lane === 0
-                                ? "var(--brand)"
+                                ? "var(--primary)"
                                 : LANE_COLORS[
                                     (node.lane - 1) % LANE_COLORS.length
                                   ],
@@ -302,6 +310,8 @@ export function VersionGraph({
                         size="sm"
                         className={styles.commit}
                         type="button"
+                        aria-pressed={selected?.id === row.workspace.id}
+                        selected={selected?.id === row.workspace.id}
                         onClick={() => chooseWorkspace(row.workspace)}
                       >
                         <strong>草稿</strong>
@@ -366,7 +376,9 @@ export function VersionGraph({
                       <strong>
                         r{commit.revision}
                         {commit.revision === project.head && (
-                          <em className={styles.headMark}>HEAD</em>
+                          <Tag variant="solid" size="sm">
+                            HEAD
+                          </Tag>
                         )}
                       </strong>
                     </Button>
@@ -388,27 +400,30 @@ export function VersionGraph({
                     </div>
                     <div className={styles.source}>
                       <Popover>
-                        <PopoverTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="w-full justify-start overflow-hidden"
-                            disabled={!sourceKnown}
-                            aria-label={`查看版本 r${commit.revision} 的来源`}
-                          >
-                            <span className="truncate">
-                              {sourceKnown
-                                ? `${short(commit.sourceWorkspace)} · ${sourceBaseOnPage ? `基线 r${sourceBase}` : `r${sourceBase} 页外基线`}`
-                                : "来源不可用"}
-                            </span>
-                          </Button>
+                        <PopoverTrigger
+                          render={
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="w-full justify-start overflow-hidden"
+                              disabled={!sourceKnown}
+                              aria-label={`查看版本 r${commit.revision} 的来源`}
+                            />
+                          }
+                        >
+                          <span className="truncate">
+                            {sourceKnown
+                              ? `${short(commit.sourceWorkspace)} · ${sourceBaseOnPage ? `基线 r${sourceBase}` : `r${sourceBase} 页外基线`}`
+                              : "来源不可用"}
+                          </span>
                         </PopoverTrigger>
-                        <PopoverContent align="end" className="grid gap-2">
+                        <PopoverContent align="end" className="max-w-72">
                           <p className="text-sm font-medium">来源工作区</p>
                           {source ? (
                             <Button
                               variant="link"
-                              className="h-auto justify-start whitespace-normal break-all p-0 text-left"
+                              size="content"
+                              className="w-full justify-start whitespace-normal break-all text-left"
                               onClick={() => chooseWorkspace(source)}
                             >
                               {commit.sourceWorkspace}
@@ -442,7 +457,7 @@ export function VersionGraph({
         <span>
           <GitPullRequest aria-hidden="true" /> 本页 {rows.length} 个版本
         </span>
-        <div className={styles.paging}>
+        <ButtonGroup aria-label="版本翻页">
           <Button
             variant="outline"
             size="sm"
@@ -480,7 +495,7 @@ export function VersionGraph({
           >
             更早
           </Button>
-        </div>
+        </ButtonGroup>
       </footer>
     </section>
   );

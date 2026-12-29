@@ -10,7 +10,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useState, type ReactNode } from "react";
 import { ErrorBox, Modal } from "./common";
-import { Badge } from "./ui/badge";
+import { Tag, type TagColor } from "./ui/tag";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 const labels: Record<string, string> = {
@@ -82,31 +82,14 @@ export function PanelTitle({
     </div>
   );
 }
-const tones: Record<string, string> = {
-  owner: "tone-brand",
-  editor: "tone-info",
-  viewer: "tone-neutral",
-  open: "tone-info",
-  published: "tone-success",
-  discarded: "tone-neutral",
-  unpublished: "tone-neutral",
+const statusColors: Record<string, TagColor> = {
+  owner: "orange",
+  editor: "info",
+  open: "info",
+  published: "green",
 };
-/** Colored pill for roles and workspace states; text comes from `role()`. */
 export function StatusBadge({ value }: { value: string }) {
-  return (
-    <Badge
-      variant="outline"
-      className={cn("status-badge", {
-        "tone-brand": tones[value] === "tone-brand",
-        "tone-info": tones[value] === "tone-info",
-        "tone-success": tones[value] === "tone-success",
-        "tone-neutral": !tones[value] || tones[value] === "tone-neutral",
-      })}
-    >
-      <span className="status-badge-dot" aria-hidden="true" />
-      {role(value)}
-    </Badge>
-  );
+  return <Tag color={statusColors[value] ?? "gray"}>{role(value)}</Tag>;
 }
 export function NameDialog({
   title,
@@ -148,9 +131,9 @@ export function NameDialog({
           });
         }}
       >
-        <FieldGroup>
+        <FieldGroup density="compact">
           <Field>
-            <FieldLabel htmlFor="name">
+            <FieldLabel required htmlFor="name">
               {confirmName === undefined ? "名称" : "输入名称确认删除"}
             </FieldLabel>
             <Input
@@ -173,7 +156,11 @@ export function NameDialog({
             >
               取消
             </Button>
-            <Button type="submit" disabled={task.busy}>
+            <Button
+              type="submit"
+              variant={confirmName === undefined ? "default" : "destructive"}
+              disabled={task.busy}
+            >
               {task.busy ? "正在处理…" : actionLabel}
             </Button>
           </div>

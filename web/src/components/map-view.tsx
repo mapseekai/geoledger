@@ -9,7 +9,7 @@ import type {
   StyleSpecification,
 } from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
-import { Expand, Layers, Minus, Plus, Scan, Shrink } from "lucide-react";
+import { Expand, Layers, Shrink } from "lucide-react";
 import {
   useEffect,
   useImperativeHandle,
@@ -25,6 +25,7 @@ import {
   type Bounds,
   type DrawKind,
 } from "@/lib/map";
+import { MapControls } from "./blocks/map-controls";
 import { Tip } from "./common";
 import { useRasterBasemap } from "./map-config";
 import { Alert, AlertDescription } from "./ui/alert";
@@ -431,50 +432,29 @@ export function MapView({
         </Alert>
       )}
       <div className="map-controls" role="toolbar" aria-label="地图工具">
+        <MapControls
+          labels={{
+            zoomIn: "放大",
+            zoomOut: "缩小",
+            home: "缩放至图层",
+            locate: "定位",
+          }}
+          disabled={!map}
+          homeDisabled={!bounds}
+          container={root}
+          onZoomIn={() => map?.zoomIn()}
+          onZoomOut={() => map?.zoomOut()}
+          onHome={() => bounds && fit(bounds)}
+        />
         <div className="map-control-group">
-          <Tip label="放大" side="left" container={root}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="放大"
-              disabled={!map}
-              onClick={() => map?.zoomIn()}
-            >
-              <Plus />
-            </Button>
-          </Tip>
-          <Tip label="缩小" side="left" container={root}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="缩小"
-              disabled={!map}
-              onClick={() => map?.zoomOut()}
-            >
-              <Minus />
-            </Button>
-          </Tip>
-        </div>
-        <div className="map-control-group">
-          <Tip label="缩放至图层" side="left" container={root}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="缩放至图层"
-              disabled={!map || !bounds}
-              onClick={() => bounds && fit(bounds)}
-            >
-              <Scan />
-            </Button>
-          </Tip>
           <Tip
             label={fullscreen ? "退出全屏" : "全屏"}
             side="left"
             container={root}
           >
             <Button
-              variant="ghost"
-              size="icon-sm"
+              variant="map"
+              size="icon"
               aria-label={fullscreen ? "退出全屏" : "全屏"}
               onClick={toggleFullscreen}
             >
@@ -485,10 +465,10 @@ export function MapView({
         <div className="map-control-group">
           <DropdownMenu>
             <Tip label="底图" side="left" container={root}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-sm" aria-label="底图">
-                  <Layers />
-                </Button>
+              <DropdownMenuTrigger
+                render={<Button variant="map" size="icon" aria-label="底图" />}
+              >
+                <Layers />
               </DropdownMenuTrigger>
             </Tip>
             <DropdownMenuContent
@@ -496,7 +476,6 @@ export function MapView({
               align="start"
               sideOffset={8}
               container={root}
-              className="menu basemap-menu"
             >
               <DropdownMenuGroup>
                 <DropdownMenuRadioGroup

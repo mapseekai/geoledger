@@ -12,9 +12,7 @@ import { cn } from "@/lib/utils";
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
   CircleAlert,
-  Copy,
   Inbox,
   RefreshCw,
   type LucideIcon,
@@ -27,8 +25,8 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { toast } from "sonner";
-import { Alert, AlertDescription } from "./ui/alert";
+import { toast } from "./ui/toast";
+import { Alert, AlertAction, AlertDescription } from "./ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -40,14 +38,20 @@ import {
   AlertDialogTitle,
 } from "./ui/alert-dialog";
 import { Button } from "./ui/button";
+import { CopyButton as CopyControl } from "./ui/copy-button";
+import { IconButton } from "./ui/icon-button";
+import { Spinner } from "./ui/spinner";
+import { ButtonGroup } from "./ui/button-group";
 import {
   Dialog,
   DialogContent,
+  DialogBody,
+  DialogFooter,
   DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "./ui/sheet";
+
 import { Skeleton } from "./ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 export function Empty({
@@ -99,15 +103,12 @@ export function ErrorBox({
       <CircleAlert aria-hidden="true" />
       <AlertDescription>{message}</AlertDescription>
       {retry && (
-        <Button
-          variant="outline"
-          size="xs"
-          className="alert-action"
-          onClick={retry}
-        >
-          <RefreshCw />
-          重试
-        </Button>
+        <AlertAction>
+          <Button variant="outline" size="xs" onClick={retry}>
+            <RefreshCw />
+            重试
+          </Button>
+        </AlertAction>
       )}
     </Alert>
   ) : null;
@@ -127,17 +128,10 @@ export function Notice({
   children: ReactNode;
 }) {
   return (
-    <Alert
-      role={role ?? "note"}
-      className={cn("notice", {
-        "is-success": tone === "success",
-        "is-warning": tone === "warning",
-        "is-muted": tone === "muted",
-      })}
-    >
+    <Alert role={role ?? "note"} variant={tone ?? "info"} className="notice">
       {icon}
       <AlertDescription>{children}</AlertDescription>
-      {action}
+      {action && <AlertAction>{action}</AlertAction>}
     </Alert>
   );
 }
@@ -155,32 +149,12 @@ export function Tip({
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipTrigger render={children} />
       <TooltipContent side={side} container={container ?? undefined}>
         {label}
       </TooltipContent>
     </Tooltip>
   );
-}
-function useRestoreFocus(
-  onCloseAutoFocus?: ComponentProps<typeof DialogContent>["onCloseAutoFocus"],
-) {
-  const [opener] = useState(() =>
-    typeof document !== "undefined" &&
-    document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null,
-  );
-  const restoreFocus: NonNullable<
-    ComponentProps<typeof DialogContent>["onCloseAutoFocus"]
-  > = (event) => {
-    onCloseAutoFocus?.(event);
-    if (!event.defaultPrevented && opener?.isConnected) {
-      event.preventDefault();
-      opener.focus();
-    }
-  };
-  return restoreFocus;
 }
 /** Destructive confirmation; stays open while the action runs. */
 export function Confirm({
@@ -200,7 +174,6 @@ export function Confirm({
   confirm: () => void;
   close: () => void;
 }) {
-  const restoreFocus = useRestoreFocus();
   return (
     <AlertDialog
       open
@@ -208,19 +181,13 @@ export function Confirm({
         if (!open && !busy) close();
       }}
     >
-      <AlertDialogContent
-        onCloseAutoFocus={restoreFocus}
-        className="gl-dialog is-sm is-alert"
-        aria-describedby={description ? undefined : undefined}
-      >
+      <AlertDialogContent className="gl-dialog is-sm is-alert">
         <AlertDialogHeader className="gl-dialog-header">
           <AlertDialogTitle>{title}</AlertDialogTitle>
         </AlertDialogHeader>
         <div className="gl-dialog-body">
           {description && (
-            <AlertDialogDescription className="gl-dialog-text">
-              {description}
-            </AlertDialogDescription>
+            <AlertDialogDescription>{description}</AlertDialogDescription>
           )}
           <ErrorBox message={error} />
         </div>
@@ -229,24 +196,14 @@ export function Confirm({
           <AlertDialogAction
             variant="destructive"
             disabled={busy}
-            onClick={(event) => {
-              // Keep the dialog open until the request finishes or fails.
-              event.preventDefault();
-              confirm();
-            }}
+            onClick={confirm}
           >
-            {busy && <RefreshCw className="spin" />}
+            {busy && <Spinner />}
             {action}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  );
-}
-function phoneQuery() {
-  return (
-    typeof window !== "undefined" &&
-    window.matchMedia("(max-width: 640px)").matches
   );
 }
 export type ModalSize = "sm" | "md" | "lg" | "xl";
@@ -265,7 +222,8 @@ export function Modal({
   size = "md",
   className,
   bodyClassName,
-  onCloseAutoFocus,
+  finalFocus,
+  onKeyDown,
 }: {
   title: ReactNode;
   /** Small data shown beside the title (IDs, revisions, status). */
@@ -279,74 +237,39 @@ export function Modal({
   size?: ModalSize;
   className?: string;
   bodyClassName?: string;
-  onCloseAutoFocus?: ComponentProps<typeof DialogContent>["onCloseAutoFocus"];
+  finalFocus?: () => HTMLElement | null;
+  onKeyDown?: ComponentProps<typeof DialogContent>["onKeyDown"];
 }) {
-  const restoreFocus = useRestoreFocus(onCloseAutoFocus);
-  // Dialogs only mount after user interaction, so reading the viewport is safe.
-  const [phone, setPhone] = useState(phoneQuery);
-  useEffect(() => {
-    const list = window.matchMedia("(max-width: 640px)");
-    const update = () => setPhone(list.matches);
-    list.addEventListener("change", update);
-    return () => list.removeEventListener("change", update);
-  }, []);
-  const onOpenChange = (open: boolean) => {
-    if (!open && !busy) close();
-  };
-  const frame = cn(
-    "gl-dialog",
-    {
-      "is-sm": size === "sm",
-      "is-md": size === "md",
-      "is-lg": size === "lg",
-      "is-xl": size === "xl",
-    },
-    className,
-  );
-  // Start on the frame itself: no stray focus ring on the first footer button,
-  // Esc works at once, and autoFocus fields still win (Radix skips this then).
-  const focusFrame = (event: Event) => {
-    event.preventDefault();
-    (event.currentTarget as HTMLElement | null)?.focus();
-  };
-  const inner = (
-    <>
-      <div className="gl-dialog-body-wrap">
-        <div className={cn("gl-dialog-body", bodyClassName)}>{children}</div>
-      </div>
-      {footer && <div className="gl-dialog-footer">{footer}</div>}
-    </>
-  );
-  if (phone)
-    return (
-      <Sheet open onOpenChange={onOpenChange}>
-        <SheetContent
-          side="bottom"
-          onCloseAutoFocus={restoreFocus}
-          className={cn(frame, "is-sheet")}
-          aria-describedby={undefined}
-          onOpenAutoFocus={focusFrame}
-        >
-          <div className="gl-dialog-header">
-            <SheetTitle>{title}</SheetTitle>
-            {meta && <div className="gl-dialog-meta">{meta}</div>}
-            {description && (
-              <SheetDescription className="gl-dialog-subtitle">
-                {description}
-              </SheetDescription>
-            )}
-          </div>
-          {inner}
-        </SheetContent>
-      </Sheet>
-    );
+  const frame = useRef<HTMLDivElement>(null);
   return (
-    <Dialog open onOpenChange={onOpenChange}>
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
       <DialogContent
-        onCloseAutoFocus={restoreFocus}
-        className={frame}
-        aria-describedby={undefined}
-        onOpenAutoFocus={focusFrame}
+        ref={frame}
+        initialFocus={() =>
+          frame.current?.contains(document.activeElement)
+            ? false
+            : frame.current
+        }
+        finalFocus={finalFocus}
+        onKeyDown={onKeyDown}
+        variant="flush"
+        showCloseButton={!busy}
+        closeLabel="关闭对话框"
+        className={cn(
+          "gl-dialog",
+          {
+            "is-sm": size === "sm",
+            "is-md": size === "md",
+            "is-lg": size === "lg",
+            "is-xl": size === "xl",
+          },
+          className,
+        )}
       >
         <DialogHeader className="gl-dialog-header">
           <DialogTitle>{title}</DialogTitle>
@@ -357,7 +280,12 @@ export function Modal({
             </DialogDescription>
           )}
         </DialogHeader>
-        {inner}
+        <DialogBody className={cn("gl-dialog-body", bodyClassName)}>
+          {children}
+        </DialogBody>
+        {footer && (
+          <DialogFooter className="gl-dialog-footer">{footer}</DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -368,13 +296,13 @@ export function FooterStart({ children }: { children: ReactNode }) {
 }
 export function copyText(value: string, label = "已复制") {
   if (!navigator.clipboard) {
-    toast.error("复制失败");
+    toast.add({ type: "error", title: "复制失败" });
     return;
   }
   navigator.clipboard
     .writeText(value)
-    .then(() => toast.success(label, { description: value }))
-    .catch(() => toast.error("复制失败"));
+    .then(() => toast.add({ type: "success", title: label }))
+    .catch(() => toast.add({ type: "error", title: "复制失败" }));
 }
 /** Icon button that copies an identifier or revision. */
 export function CopyButton({
@@ -386,29 +314,15 @@ export function CopyButton({
   label?: string;
   className?: string;
 }) {
-  const [done, setDone] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const timer = setTimeout(() => setDone(false), 1400);
-    return () => clearTimeout(timer);
-  }, [done]);
   return (
-    <Tip label={done ? "已复制" : label}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-xs"
-        className={cn("copy-button", className)}
-        aria-label={`${label} ${value}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          copyText(value);
-          setDone(true);
-        }}
-      >
-        {done ? <Check /> : <Copy />}
-      </Button>
-    </Tip>
+    <CopyControl
+      content={value}
+      className={className}
+      aria-label={`${label} ${value}`}
+      label={label}
+      copiedLabel="已复制"
+      onCopyError={() => toast.add({ type: "error", title: "复制失败" })}
+    />
   );
 }
 /** Monospace identifier with a full-value tooltip and copy button. */
@@ -580,35 +494,35 @@ export function usePage<T>(
         第 {cursors.length} 页 · 本页 {rows.length} 项
       </span>
       <div className="pagination-actions">
-        <Tip label="刷新列表">
+        <IconButton
+          label="刷新列表"
+          size="sm"
+          tooltip
+          onClick={reset}
+          disabled={busy}
+        >
+          {busy ? <Spinner /> : <RefreshCw />}
+        </IconButton>
+        <ButtonGroup aria-label="分页">
           <Button
-            variant="ghost"
-            size="icon-sm"
-            onClick={reset}
-            disabled={busy}
-            aria-label="刷新列表"
+            variant="outline"
+            size="sm"
+            disabled={busy || cursors.length === 1}
+            onClick={() => setCursors((c) => c.slice(0, -1))}
           >
-            <RefreshCw className={busy ? "spin" : undefined} />
+            <ArrowLeft />
+            上一页
           </Button>
-        </Tip>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || cursors.length === 1}
-          onClick={() => setCursors((c) => c.slice(0, -1))}
-        >
-          <ArrowLeft />
-          上一页
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy || !next}
-          onClick={() => setCursors((c) => [...c, next!])}
-        >
-          下一页
-          <ArrowRight />
-        </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy || !next}
+            onClick={() => setCursors((c) => [...c, next!])}
+          >
+            下一页
+            <ArrowRight />
+          </Button>
+        </ButtonGroup>
       </div>
     </div>
   );

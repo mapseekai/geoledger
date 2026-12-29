@@ -1,0 +1,43 @@
+.account-keys-table [data-slot="table"] {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+.account-keys-table [data-slot="table-cell"],
+.account-keys-table .id-text .mono {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.account-keys-table .id-text {
+  max-width: 100%;
+  align-items: flex-start;
+}
+@media (max-width: 1024px) {
+  .account-keys-table [data-slot="table-header"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .account-keys-table [data-slot="table-row"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 12px 16px;
+    gap: 10px;
+  }
+  .account-keys-table [data-slot="table-cell"] {
+    display: block;
+    height: auto;
+    padding: 0;
+    text-align: start;
+  }
+  .account-keys-table [data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted-foreground);
+    font-size: var(--text-body-sm);
+    margin-bottom: 2px;
+  }
+}

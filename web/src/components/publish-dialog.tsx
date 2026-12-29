@@ -1,6 +1,5 @@
 "use client";
-import { Field } from "./ui/field";
-import { FieldLabel } from "./ui/field";
+import { Field, FieldLabel } from "./ui/field";
 import {
   ApiError,
   call,
@@ -33,7 +32,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 import { ChangeList } from "./change-list";
 import { SchemaChangeSummary } from "./change-summary";
 import {
@@ -46,8 +45,9 @@ import {
 } from "./common";
 import { Resolution } from "./conflict-resolution";
 import { short, useAction } from "./resource-shared";
+import { Tag } from "./ui/tag";
 import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
+import { Button, buttonVariants } from "./ui/button";
 import {
   Collapsible,
   CollapsibleContent,
@@ -197,7 +197,7 @@ export function PublishDialog({
         sessionStorage.removeItem("gl.publication");
         setPending(undefined);
         setResult(response);
-        toast.success(`已发布 r${response.revision}`);
+        toast.add({ type: "success", title: `已发布 r${response.revision}` });
         complete();
       } catch (error) {
         if (
@@ -225,31 +225,34 @@ export function PublishDialog({
         close={close}
         footer={
           <>
-            <Button variant="outline" asChild>
-              <Link
-                href={`/history?project=${encodeURIComponent(project)}&revision=${result.revision}`}
-                onClick={close}
-              >
-                <ExternalLink />
-                查看版本
-              </Link>
-            </Button>
+            <Link
+              href={`/history?project=${encodeURIComponent(project)}&revision=${result.revision}`}
+              onClick={close}
+              className={buttonVariants({ variant: "outline" })}
+            >
+              <ExternalLink />
+              查看版本
+            </Link>
             <Button onClick={close} autoFocus>
               完成
             </Button>
           </>
         }
       >
-        <div className="publish-success">
-          <Check />
-          <h3>版本 r{result.revision} 已发布</h3>
+        <div className="flex flex-col items-center gap-2 py-4 text-center">
+          <Check className="size-8 text-success" />
+          <h3 className="text-base font-semibold">
+            版本 r{result.revision} 已发布
+          </h3>
           <div className="publish-success-meta">
-            <Badge variant="outline" className="revision-tag">
+            <Tag numeric color="gray">
               r{result.revision}
-            </Badge>
+            </Tag>
             <CopyButton value={`r${result.revision}`} label="复制版本号" />
             {result.changes !== undefined && (
-              <span className="muted">{count(result.changes)} 个要素</span>
+              <span className="text-muted-foreground">
+                {count(result.changes)} 个要素
+              </span>
             )}
           </div>
         </div>
@@ -264,20 +267,20 @@ export function PublishDialog({
         busy={task.busy}
         close={close}
         meta={
-          <Badge variant="outline" className="meta-chip">
-            <span className="mono">{short(workspace)}</span>
+          <Badge variant="outline" className="max-w-full">
+            <span className="font-mono">{short(workspace)}</span>
           </Badge>
         }
         footer={
           <>
             <FooterStart>
               {checking && !pending ? (
-                <span className="footer-note muted">
-                  <RefreshCw className="spin" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <RefreshCw className="animate-spin" aria-hidden="true" />
                   检查中
                 </span>
               ) : conflicts > 0 && !pending ? (
-                <span className="footer-note text-warning">
+                <span className="inline-flex items-center gap-1 text-warning">
                   <TriangleAlert aria-hidden="true" />
                   {count(conflicts)} 个冲突
                 </span>
@@ -296,7 +299,7 @@ export function PublishDialog({
               form="publish-form"
               disabled={task.busy || !matches || !message.trim() || blocked}
             >
-              {task.busy ? <RefreshCw className="spin" /> : <Upload />}
+              {task.busy ? <RefreshCw className="animate-spin" /> : <Upload />}
               {task.busy ? "正在发布…" : pending ? "重试原发布" : "确认发布"}
             </Button>
           </>
@@ -314,26 +317,24 @@ export function PublishDialog({
             <div className="rev-flow">
               <span className="rev-node">
                 <span className="rev-label">工作区</span>
-                <Badge variant="outline" className="revision-tag">
+                <Tag numeric color="gray">
                   v{info?.workspace?.version ?? version}
-                </Badge>
+                </Tag>
                 {base !== undefined && (
-                  <span className="muted">基于 r{base}</span>
+                  <span className="text-muted-foreground">基于 r{base}</span>
                 )}
               </span>
               <ArrowRight aria-hidden="true" />
               <span className="rev-node">
                 <span className="rev-label">发布为</span>
                 {target ? (
-                  <Badge variant="outline" className="revision-tag is-head">
-                    {target}
-                  </Badge>
+                  <Badge>{target}</Badge>
                 ) : (
                   <Skeleton className="h-5 w-10" />
                 )}
               </span>
               {behind && !pending && conflicts === 0 && (
-                <Badge variant="secondary" className="meta-chip">
+                <Badge variant="secondary">
                   <GitMerge aria-hidden="true" />
                   合并 r{(BigInt(base!) + 1n).toString()}
                   {BigInt(head!) > BigInt(base!) + 1n ? `–r${head}` : ""}
@@ -395,16 +396,18 @@ export function PublishDialog({
           <SchemaChangeSummary changes={info?.summary?.schemaChanges ?? []} />
           {featureChanges && (
             <Collapsible open={listOpen} onOpenChange={setListOpen}>
-              <CollapsibleTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="disclosure"
-                >
-                  <ChevronRight className="change-chevron" />
-                  变更明细
-                </Button>
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="self-start"
+                  />
+                }
+              >
+                <ChevronRight className="change-chevron" />
+                变更明细
               </CollapsibleTrigger>
               <CollapsibleContent>
                 {listOpen && (pending || reviewed) && (
@@ -443,7 +446,9 @@ export function PublishDialog({
             </Collapsible>
           )}
           <Field>
-            <FieldLabel htmlFor="publish-message">版本说明</FieldLabel>
+            <FieldLabel required htmlFor="publish-message">
+              版本说明
+            </FieldLabel>
             <Textarea
               id="publish-message"
               required

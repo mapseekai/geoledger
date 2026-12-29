@@ -1,7 +1,7 @@
 "use client";
 import { previewShapes } from "@/lib/geometry-preview";
 import { cn } from "@/lib/utils";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 
 export type PreviewLayer = {
   id: string;
@@ -21,6 +21,7 @@ export function GeometryPreview({
   layers: PreviewLayer[];
   className?: string;
 }) {
+  const gridId = useId();
   const shapes = useMemo(
     () =>
       previewShapes(
@@ -39,7 +40,7 @@ export function GeometryPreview({
       >
         <defs>
           <pattern
-            id="geo-grid"
+            id={gridId}
             width="20"
             height="20"
             patternUnits="userSpaceOnUse"
@@ -47,7 +48,7 @@ export function GeometryPreview({
             <path d="M20 0H0V20" className="geo-grid-line" />
           </pattern>
         </defs>
-        <rect width={W} height={H} fill="url(#geo-grid)" />
+        <rect width={W} height={H} fill={`url(#${gridId})`} />
         {shapes.map((list, index) => (
           <g
             key={layers[index].id}

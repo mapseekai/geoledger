@@ -3,9 +3,15 @@ import { PasswordInput } from "./password-input";
 import { validatePasswordForm } from "@/lib/password";
 import { call, type Audit, type Member, type Project } from "@/lib/browser-api";
 import { pretty } from "@/lib/geojson";
-import { ScrollText, Users } from "lucide-react";
+import {
+  ScrollText,
+  Users,
+  UserRoundPlus,
+  UserRoundMinus,
+  FileSearch,
+} from "lucide-react";
 import { useState, useRef, type ReactNode } from "react";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 import {
   copyText,
   Empty,
@@ -15,8 +21,9 @@ import {
   RelativeTime,
   usePage,
 } from "./common";
-import { Panel, PanelTitle, useAction } from "./resource-shared";
+import { Panel, PanelTitle, useAction, StatusBadge } from "./resource-shared";
 import { Button } from "./ui/button";
+import { Tag } from "./ui/tag";
 import { Badge } from "./ui/badge";
 import { Input } from "./ui/input";
 import { Field, FieldGroup, FieldLabel } from "./ui/field";
@@ -52,6 +59,7 @@ export function Access({ project }: { project: Project }) {
             disabled={!owner}
             onClick={() => setEditing(true)}
           >
+            <UserRoundPlus aria-hidden="true" />
             设置成员权限
           </Button>
         }
@@ -60,36 +68,38 @@ export function Access({ project }: { project: Project }) {
         <MemberDialog
           project={project}
           close={() => setEditing(false)}
-          restoreFocus={() => trigger.current?.focus()}
+          finalFocus={() => trigger.current}
           saved={() => {
             setRefresh((n) => n + 1);
             setEditing(false);
-            toast.success("成员权限已更新。");
+            toast.add({ title: "成员权限已更新。", type: "success" });
           }}
         />
       )}
     </>
   );
 }
+const projectRoles = [
+  { value: "viewer", label: "只读 · 浏览与查询" },
+  { value: "editor", label: "编辑者 · 编辑与发布" },
+  { value: "owner", label: "所有者 · 管理项目与权限" },
+];
 function MemberDialog({
   project,
   close,
   saved,
-  restoreFocus,
+  finalFocus,
 }: {
   project: Project;
   close: () => void;
   saved: () => void;
-  restoreFocus: () => void;
+  finalFocus: () => HTMLElement | null;
 }) {
   const task = useAction();
   return (
     <Modal
       title="设置成员权限"
-      onCloseAutoFocus={(event) => {
-        event.preventDefault();
-        restoreFocus();
-      }}
+      finalFocus={finalFocus}
       size="sm"
       close={close}
       busy={task.busy}
@@ -127,9 +137,11 @@ function MemberDialog({
           });
         }}
       >
-        <FieldGroup>
+        <FieldGroup density="compact">
           <Field>
-            <FieldLabel htmlFor="subject">成员身份</FieldLabel>
+            <FieldLabel required htmlFor="subject">
+              成员身份
+            </FieldLabel>
             <Input
               id="subject"
               name="subject"
@@ -142,21 +154,30 @@ function MemberDialog({
           </Field>
           <Field>
             <FieldLabel htmlFor="member-role">项目角色</FieldLabel>
-            <Select name="role" defaultValue="viewer" disabled={task.busy}>
+            <Select
+              items={projectRoles}
+              name="role"
+              defaultValue="viewer"
+              disabled={task.busy}
+            >
               <SelectTrigger id="member-role">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent position="popper" className="menu">
+              <SelectContent alignItemWithTrigger={false}>
                 <SelectGroup>
-                  <SelectItem value="viewer">只读 · 浏览与查询</SelectItem>
-                  <SelectItem value="editor">编辑者 · 编辑与发布</SelectItem>
-                  <SelectItem value="owner">所有者 · 管理项目与权限</SelectItem>
+                  {projectRoles.map(({ value, label }) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectGroup>
               </SelectContent>
             </Select>
           </Field>
           <Field>
-            <FieldLabel htmlFor="member-password">当前密码</FieldLabel>
+            <FieldLabel required htmlFor="member-password">
+              当前密码
+            </FieldLabel>
             <PasswordInput
               id="member-password"
               name="currentPassword"
@@ -173,11 +194,6 @@ function MemberDialog({
     </Modal>
   );
 }
-const roleLabels: Record<string, string> = {
-  owner: "所有者",
-  editor: "编辑者",
-  viewer: "只读",
-};
 function Members({
   project,
   refresh,
@@ -207,7 +223,11 @@ function Members({
     <Panel
       toolbar={
         <>
-          <PanelTitle title="项目成员" />
+          <PanelTitle title="项目成员">
+            <Badge variant="secondary">
+              本页 {page.busy ? "…" : page.rows.length} 人
+            </Badge>
+          </PanelTitle>
           {actions}
         </>
       }
@@ -230,15 +250,19 @@ function Members({
                 <TableCell>
                   <span className="subject">{m.subject}</span>
                 </TableCell>
-                <TableCell>{roleLabels[m.role] ?? m.role}</TableCell>
+                <TableCell>
+                  <StatusBadge value={m.role} />
+                </TableCell>
                 <TableCell className="cell-actions">
                   <Button
                     variant="ghost"
                     size="sm"
                     disabled={!owner || task.busy}
+                    tone="destructive"
                     aria-label={`移除成员 ${m.subject}`}
                     onClick={() => setRemoving(m)}
                   >
+                    <UserRoundMinus aria-hidden="true" />
                     移除
                   </Button>
                 </TableCell>
@@ -277,7 +301,9 @@ function Members({
           >
             <p>确认移除成员 {removing.subject} 的项目权限。</p>
             <Field>
-              <FieldLabel htmlFor="remove-password">当前密码</FieldLabel>
+              <FieldLabel required htmlFor="remove-password">
+                当前密码
+              </FieldLabel>
               <PasswordInput
                 id="remove-password"
                 name="currentPassword"
@@ -288,7 +314,7 @@ function Members({
               <small>UTF-8 1–1024 字节</small>
             </Field>
             <ErrorBox message={task.error} />
-            <Button type="submit" disabled={task.busy}>
+            <Button type="submit" variant="destructive" disabled={task.busy}>
               确认移除
             </Button>
           </form>
@@ -330,9 +356,7 @@ export function AuditPanel({ project }: { project: Project }) {
                 <TableRow key={e.id}>
                   <TableCell className="mono muted">#{e.id}</TableCell>
                   <TableCell>
-                    <Badge variant="secondary" className="code-tag">
-                      {e.action}
-                    </Badge>
+                    <Tag color="gray">{e.action}</Tag>
                   </TableCell>
                   <TableCell>
                     <span className="subject">
@@ -351,6 +375,7 @@ export function AuditPanel({ project }: { project: Project }) {
                       size="sm"
                       onClick={() => setDetail(e)}
                     >
+                      <FileSearch aria-hidden="true" />
                       查看
                     </Button>
                   </TableCell>

@@ -1,5 +1,6 @@
 "use client";
-import { DropdownMenuGroup } from "./ui/dropdown-menu";
+import { ButtonGroup } from "./ui/button-group";
+import { Tag } from "./ui/tag";
 import {
   call,
   type Changes,
@@ -21,7 +22,7 @@ import {
   TriangleAlert,
   Upload,
 } from "lucide-react";
-import { toast } from "sonner";
+import { toast } from "./ui/toast";
 import { ChangeList, type ChangePage } from "./change-list";
 import { UpdateDialog } from "./update-dialog";
 import { useEffect, useState, type ReactNode } from "react";
@@ -52,6 +53,7 @@ import {
 } from "./resource-shared";
 import {
   DropdownMenu,
+  DropdownMenuGroup,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -59,7 +61,7 @@ import {
 } from "./ui/dropdown-menu";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import {
   Table,
   TableCaption,
@@ -263,7 +265,7 @@ export function Workspaces({
     const editable = open && writable;
     const behind = open ? behindBy(workspace) : undefined;
     return (
-      <div className="row-actions">
+      <ButtonGroup aria-label="工作区操作" className="ms-auto">
         <Button
           variant="ghost"
           size="sm"
@@ -276,7 +278,6 @@ export function Workspaces({
             <Button
               variant="ghost"
               size="sm"
-              className="is-attention"
               onClick={() => setSyncing(workspace)}
             >
               <RefreshCcw />
@@ -295,32 +296,32 @@ export function Workspaces({
           </Button>
         )}
         <DropdownMenu>
-          <Tip label="更多操作">
-            <DropdownMenuTrigger asChild>
+          <DropdownMenuTrigger
+            render={
               <Button
                 variant="ghost"
                 size="icon-sm"
                 aria-label={`更多操作 ${workspace.id}`}
-              >
-                <Ellipsis />
-              </Button>
-            </DropdownMenuTrigger>
-          </Tip>
-          <DropdownMenuContent align="end" className="menu">
+              />
+            }
+          >
+            <Ellipsis />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="min-w-36">
             <DropdownMenuGroup>
               <DropdownMenuItem
-                onSelect={() => setResolve({ workspace, mode: "resolve" })}
+                onClick={() => setResolve({ workspace, mode: "resolve" })}
               >
                 <GitMerge />
                 {editable ? "解决冲突" : "查看冲突"}
               </DropdownMenuItem>
               {editable && (
-                <DropdownMenuItem onSelect={() => setSyncing(workspace)}>
+                <DropdownMenuItem onClick={() => setSyncing(workspace)}>
                   <RefreshCcw />
                   更新工作区
                 </DropdownMenuItem>
               )}
-              <DropdownMenuItem onSelect={() => copyText(workspace.id)}>
+              <DropdownMenuItem onClick={() => copyText(workspace.id)}>
                 <Copy />
                 复制标识
               </DropdownMenuItem>
@@ -329,7 +330,7 @@ export function Workspaces({
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     variant="destructive"
-                    onSelect={() => setDiscard(workspace)}
+                    onClick={() => setDiscard(workspace)}
                   >
                     <Trash2 />
                     丢弃工作区
@@ -339,7 +340,7 @@ export function Workspaces({
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>
+      </ButtonGroup>
     );
   };
 
@@ -367,10 +368,11 @@ export function Workspaces({
           }
         >
           有一笔待确认的发布：
-          <span className="mono">{short(pending.workspace)}</span>。
+          <span className="font-mono">{short(pending.workspace)}</span>。
         </Notice>
       )}
       <Tabs
+        className="min-w-0"
         value={view}
         onValueChange={(value) => setView(value as "graph" | "table")}
       >
@@ -378,13 +380,13 @@ export function Workspaces({
           toolbar={
             <>
               <PanelTitle title="工作区" />
-              <div className="toolbar-actions">
-                <TabsList aria-label="工作区视图">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 max-sm:basis-full max-sm:justify-between min-[360px]:max-sm:contents">
+                <TabsList activateOnFocus aria-label="工作区视图">
                   <TabsTrigger value="graph">版本图</TabsTrigger>
                   <TabsTrigger value="table">表格</TabsTrigger>
                 </TabsList>
                 <form
-                  className="lookup"
+                  className="flex min-w-0 flex-auto items-center gap-1 max-sm:order-last max-sm:w-full"
                   onSubmit={(event) => {
                     event.preventDefault();
                     task.run(async () => {
@@ -398,17 +400,19 @@ export function Workspaces({
                     });
                   }}
                 >
-                  <div className="search">
-                    <Search size={15} aria-hidden="true" />
-                    <Input
+                  <InputGroup>
+                    <InputGroupAddon>
+                      <Search size={15} aria-hidden="true" />
+                    </InputGroupAddon>
+                    <InputGroupInput
                       aria-label="工作区标识"
                       value={lookupId}
                       onChange={(event) => setLookupId(event.target.value)}
                       placeholder="按工作区标识查找"
                       required
                     />
-                  </div>
-                  <Button variant="outline" disabled={task.busy}>
+                  </InputGroup>
+                  <Button type="submit" variant="outline" disabled={task.busy}>
                     查找
                   </Button>
                   {lookup && (
@@ -433,7 +437,9 @@ export function Workspaces({
                       setSelected(workspace);
                       setRefresh((value) => value + 1);
                       page.reset();
-                      toast.success("已创建工作区", {
+                      toast.add({
+                        type: "success",
+                        title: "已创建工作区",
                         description: workspace.id,
                       });
                     })
@@ -447,7 +453,7 @@ export function Workspaces({
           }
         >
           <ErrorBox message={task.error || page.error || refreshError} />
-          <TabsContent value="graph">
+          <TabsContent className="min-w-0 overflow-hidden" value="graph">
             <VersionGraph
               project={currentGraphProject}
               refresh={refresh}
@@ -463,7 +469,7 @@ export function Workspaces({
               actions={workspaceActions}
             />
           </TabsContent>
-          <TabsContent value="table">
+          <TabsContent className="min-w-0" value="table">
             {page.busy ? (
               <Loading />
             ) : rows.length ? (
@@ -477,21 +483,21 @@ export function Workspaces({
                     <TableHead>基准 / 编辑版本</TableHead>
                     <TableHead>状态</TableHead>
                     <TableHead>数据集 / 要素变更</TableHead>
-                    <TableHead className="cell-actions">操作</TableHead>
+                    <TableHead className="w-px text-end">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {rows.map((workspace) => (
                     <TableRow key={workspace.id}>
                       <TableCell>
-                        <span className="id-cell">
+                        <span className="inline-flex items-center gap-1">
                           <span
-                            className="row-icon is-branch"
+                            className="mr-1 text-primary"
                             aria-hidden="true"
                           >
                             <GitBranch size={15} />
                           </span>
-                          <span className="mono" title={workspace.id}>
+                          <span className="font-mono" title={workspace.id}>
                             {short(workspace.id)}
                           </span>
                           <CopyButton value={workspace.id} label="复制标识" />
@@ -499,7 +505,6 @@ export function Workspaces({
                             <Button
                               variant="ghost"
                               size="icon-xs"
-                              className="copy-button"
                               onClick={() => {
                                 setSelected(workspace);
                                 setView("graph");
@@ -511,15 +516,17 @@ export function Workspaces({
                           </Tip>
                         </span>
                       </TableCell>
-                      <TableCell className="mono">
-                        <span className="rev-cell">
-                          <Badge variant="outline" className="revision-tag">
+                      <TableCell>
+                        <span className="inline-flex items-center gap-1.5">
+                          <Tag color="gray" numeric>
                             r{workspace.baseRevision}
-                          </Badge>
-                          <span className="muted">v{workspace.version}</span>
+                          </Tag>
+                          <span className="text-muted-foreground">
+                            v{workspace.version}
+                          </span>
                           {workspace.status === "open" &&
                             behindBy(workspace) && (
-                              <Badge variant="outline" className="behind-badge">
+                              <Badge variant="warning">
                                 落后 {behindBy(workspace)}
                               </Badge>
                             )}
@@ -536,7 +543,7 @@ export function Workspaces({
                           compact
                         />
                       </TableCell>
-                      <TableCell className="cell-actions">
+                      <TableCell className="w-px text-end">
                         {workspaceActions(workspace)}
                       </TableCell>
                     </TableRow>
@@ -559,8 +566,8 @@ export function Workspaces({
           }
           meta={
             "workspace" in inspect ? (
-              <Badge variant="outline" className="meta-chip">
-                <span className="mono">{short(inspect.workspace.id)}</span>
+              <Badge variant="outline" className="max-w-full">
+                <span className="font-mono">{short(inspect.workspace.id)}</span>
                 <CopyButton value={inspect.workspace.id} label="复制标识" />
               </Badge>
             ) : undefined
@@ -642,7 +649,7 @@ export function Workspaces({
           title="丢弃工作区"
           description={
             <>
-              <span className="mono">{short(discard.id)}</span>{" "}
+              <span className="font-mono">{short(discard.id)}</span>{" "}
               的未发布编辑将被丢弃
             </>
           }
@@ -661,7 +668,7 @@ export function Workspaces({
                 version: discard.version,
               });
               setDiscard(undefined);
-              toast.success("已丢弃工作区");
+              toast.add({ type: "success", title: "已丢弃工作区" });
               await update();
             })
           }

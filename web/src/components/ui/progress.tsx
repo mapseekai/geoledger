@@ -1,31 +1,95 @@
-"use client";
+import { Progress as ProgressPrimitive } from "@base-ui/react/progress";
 
-import * as React from "react";
 import { cn } from "@/lib/utils";
-import { Progress as ProgressPrimitive } from "radix-ui";
 
 function Progress({
+  tone = "default",
   className,
+  trackClassName,
+  indicatorClassName,
+  children,
   value,
   ...props
-}: React.ComponentProps<typeof ProgressPrimitive.Root>) {
+}: ProgressPrimitive.Root.Props & {
+  trackClassName?: string;
+  indicatorClassName?: string;
+} & { tone?: "default" | "warning" | "destructive" }) {
   return (
     <ProgressPrimitive.Root
-      data-slot="progress"
       value={value}
-      className={cn(
-        "relative h-2 w-full overflow-hidden rounded-full bg-primary/20",
-        className,
-      )}
+      data-slot="progress"
+      className={cn("flex flex-wrap gap-3", !children && "gap-0", className)}
       {...props}
     >
-      <ProgressPrimitive.Indicator
-        data-slot="progress-indicator"
-        className="h-full w-full flex-1 bg-primary transition-all"
-        style={{ transform: `translateX(-${100 - (value || 0)}%)` }}
-      />
+      {children}
+      <ProgressTrack className={trackClassName}>
+        <ProgressIndicator tone={tone} className={indicatorClassName} />
+      </ProgressTrack>
     </ProgressPrimitive.Root>
   );
 }
 
-export { Progress };
+function ProgressTrack({ className, ...props }: ProgressPrimitive.Track.Props) {
+  return (
+    <ProgressPrimitive.Track
+      className={cn(
+        "relative flex h-1 w-full items-center overflow-x-hidden rounded-sm bg-muted",
+        className,
+      )}
+      data-slot="progress-track"
+      {...props}
+    />
+  );
+}
+
+function ProgressIndicator({
+  tone = "default",
+  className,
+  ...props
+}: ProgressPrimitive.Indicator.Props & {
+  tone?: "default" | "warning" | "destructive";
+}) {
+  return (
+    <ProgressPrimitive.Indicator
+      data-slot="progress-indicator"
+      className={cn(
+        "h-full bg-primary transition-[width] duration-200 motion-reduce:transition-none",
+        tone === "warning" && "bg-warning",
+        tone === "destructive" && "bg-destructive",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+function ProgressLabel({ className, ...props }: ProgressPrimitive.Label.Props) {
+  return (
+    <ProgressPrimitive.Label
+      className={cn("text-body-md", className)}
+      data-slot="progress-label"
+      {...props}
+    />
+  );
+}
+
+function ProgressValue({ className, ...props }: ProgressPrimitive.Value.Props) {
+  return (
+    <ProgressPrimitive.Value
+      className={cn(
+        "ms-auto text-body-md text-muted-foreground tabular-nums",
+        className,
+      )}
+      data-slot="progress-value"
+      {...props}
+    />
+  );
+}
+
+export {
+  Progress,
+  ProgressIndicator,
+  ProgressLabel,
+  ProgressTrack,
+  ProgressValue,
+};

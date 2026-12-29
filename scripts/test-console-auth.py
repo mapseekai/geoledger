@@ -7,6 +7,7 @@ from pathlib import Path
 import secrets
 import sys
 import uuid
+from browser_test_support import console_dialog
 from playwright.sync_api import sync_playwright, expect
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -63,7 +64,7 @@ with sync_playwright() as playwright:
         return result['data']
 
     def confirm(p, text, password):
-        dialog = p.get_by_role('dialog')
+        dialog = console_dialog(p)
         dialog.locator('input[name="current_password"]').fill(password)
         # Keep high-risk UI writes below the service's sensitive-verification rate budget.
         p.wait_for_timeout(5100)
@@ -143,7 +144,7 @@ with sync_playwright() as playwright:
     password = ''.join(chr(0x1f600 + secrets.randbelow(64)) for _ in range(3))
     page.goto(args.url + '/users')
     page.get_by_role('button', name='新增用户', exact=True).click()
-    dialog = page.get_by_role('dialog')
+    dialog = console_dialog(page)
     dialog.get_by_label('用户名', exact=True).fill(username)
     dialog.get_by_label('显示名称', exact=True).fill('浏览器测试用户')
     password_bounds(dialog.locator('[name="new_password"]'), 12)
@@ -156,7 +157,7 @@ with sync_playwright() as playwright:
         confirm(page, '确认新增用户', admin['password'])
     assert created.value.status == 200
     user = created.value.json()
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     row = find_user_row(user['id'])
     expect(row).to_contain_text('待改密')
     page.screenshot(path=str(output / 'users.png'), full_page=True)
@@ -197,7 +198,7 @@ with sync_playwright() as playwright:
     other.get_by_label('名称', exact=True).fill('browser-key-updated')
     other.locator('[name="expires_at"]').fill('2099-01-01T00:00')
     confirm(other, '确认编辑 API Key', password)
-    expect(other.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(other)).to_have_count(0)
     key_context = browser.new_context(); keypage = key_context.new_page()
     keypage.goto(args.url + '/login')
     keypage.get_by_role('tab', name='API Key 登录', exact=True).click()
@@ -218,32 +219,32 @@ with sync_playwright() as playwright:
     phase = 'username edit, disable, enable, reset and soft deletion'
     row.get_by_role('button', name='编辑', exact=True).click()
     renamed = username + '_new'
-    page.get_by_role('dialog').get_by_label('用户名', exact=True).fill(renamed)
+    console_dialog(page).get_by_label('用户名', exact=True).fill(renamed)
     confirm(page, '确认编辑用户', admin['password'])
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     row = find_user_row(user['id'])
     expect(row).to_contain_text(renamed)
     row.get_by_role('button', name='禁用', exact=True).click()
     confirm(page, '确认禁用用户', admin['password'])
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     expect(row.get_by_role('button', name='启用', exact=True)).to_be_visible()
     filter_users('禁用')
     row = find_user_row(user['id'])
     other.goto(args.url + '/profile'); other.wait_for_url('**/login?expired=1')
     row.get_by_role('button', name='启用', exact=True).click()
     confirm(page, '确认启用用户', admin['password'])
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     filter_users('启用')
     row = find_user_row(user['id'])
     expect(row.get_by_role('button', name='禁用', exact=True)).to_be_visible()
     row.get_by_role('button', name='重置密码', exact=True).click()
-    password_bounds(page.get_by_role('dialog').locator('[name="new_password"]'), 12)
-    page.get_by_role('dialog').locator('[name="new_password"]').fill(temporary)
+    password_bounds(console_dialog(page).locator('[name="new_password"]'), 12)
+    console_dialog(page).locator('[name="new_password"]').fill(temporary)
     confirm(page, '确认重置密码', admin['password'])
     expect(row).to_contain_text('待改密')
     row.get_by_role('button', name='删除', exact=True).click()
     confirm(page, '确认删除用户', admin['password'])
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     filter_users('已删除')
     row = find_user_row(user['id'])
     expect(row).to_contain_text('已删除')
@@ -351,7 +352,7 @@ with sync_playwright() as playwright:
     phase = 'late post-write key refresh'
     list_page('list_api_keys', lambda: page.goto(args.url + '/api-keys'))
     page.locator('tbody tr').first.get_by_role('button', name='编辑', exact=True).click()
-    page.get_by_role('dialog').get_by_label('名称', exact=True).fill(prefix + '_edited')
+    console_dialog(page).get_by_label('名称', exact=True).fill(prefix + '_edited')
     late_refresh('list_api_keys', change_owner, lambda: confirm(page, '确认编辑 API Key', admin['password']))
     completed.append('late-post-write-owner-response')
 
@@ -368,7 +369,7 @@ with sync_playwright() as playwright:
     phase = 'late post-write user refresh'
     fixture_row = find_user_row(sorted(fixture_users)[0])
     fixture_row.get_by_role('button', name='编辑', exact=True).click()
-    page.get_by_role('dialog').get_by_label('显示名称', exact=True).fill('pagination fixture edited')
+    console_dialog(page).get_by_label('显示名称', exact=True).fill('pagination fixture edited')
     late_refresh('list_users', lambda: page.get_by_role('radiogroup', name='用户状态').get_by_role('radio', name='已删除', exact=True).click(), lambda: confirm(page, '确认编辑用户', admin['password']))
     completed.append('late-post-write-status-response')
 

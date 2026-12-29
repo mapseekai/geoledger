@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 import uuid
 from playwright.sync_api import sync_playwright, expect
-from browser_test_support import add_browser_arguments, launch_browser
+from browser_test_support import console_dialog, add_browser_arguments, launch_browser
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--url', default='http://127.0.0.1:3000')
@@ -131,7 +131,7 @@ with sync_playwright() as p:
     page.get_by_role('button',name='发布版本',exact=True).click()
     page.get_by_label('版本说明',exact=True).fill('首次拒绝验证')
     page.get_by_role('button',name='确认发布',exact=True).click()
-    expect(page.get_by_role('dialog').get_by_role('alert')).to_contain_text('测试首次源表拒绝')
+    expect(console_dialog(page).get_by_role('alert')).to_contain_text('测试首次源表拒绝')
     expect(page.get_by_role('button',name='确认发布',exact=True)).to_be_enabled()
     expect(page.get_by_role('button',name='重试原发布',exact=True)).to_have_count(0)
     expect(page.get_by_label('版本说明',exact=True)).to_be_editable()
@@ -149,7 +149,7 @@ with sync_playwright() as p:
     corrected['properties']['recovery']='corrected after rejected attempt'
     page.get_by_label('GeoJSON',exact=True).fill(json.dumps(corrected))
     page.get_by_role('button',name='保存到工作区',exact=True).click()
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     corrected_version=str(int(rejected[0]['version'])+1)
     expect(source).to_contain_text('v'+corrected_version)
     assert command({'action':'workspace','project':project,'workspace':rejected[0]['workspace']})['version']==corrected_version
@@ -182,9 +182,9 @@ with sync_playwright() as p:
     # Reconstruct the request after a reload, even though the workspace is already published.
     page.goto(origin+'/workspaces?project='+project)
     page.get_by_role('button',name='重试原发布',exact=True).click()
-    page.get_by_role('dialog').get_by_role('button',name='重试原发布',exact=True).click()
-    expect(page.get_by_role('dialog').get_by_role('alert')).to_contain_text('测试重试源表拒绝')
-    expect(page.get_by_role('dialog').get_by_role('button',name='重试原发布',exact=True)).to_be_enabled()
+    console_dialog(page).get_by_role('button',name='重试原发布',exact=True).click()
+    expect(console_dialog(page).get_by_role('alert')).to_contain_text('测试重试源表拒绝')
+    expect(console_dialog(page).get_by_role('button',name='重试原发布',exact=True)).to_be_enabled()
     expect(page.get_by_label('版本说明',exact=True)).not_to_be_editable()
     retained=page.evaluate('sessionStorage.getItem("gl.publication")')
     assert retained is not None
@@ -193,7 +193,7 @@ with sync_playwright() as p:
     assert captured[0]['version']==corrected_version
     assert captured[0]['requestId']!=rejected[0]['requestId']
     page.screenshot(path=str(shots/'next-publication-pending-rejection.png'),full_page=True)
-    page.get_by_role('dialog').get_by_role('button',name='重试原发布',exact=True).click()
+    console_dialog(page).get_by_role('button',name='重试原发布',exact=True).click()
     page.wait_for_url('**/login?expired=1')
     assert page.evaluate('sessionStorage.getItem("gl.publication")') is not None
     page.get_by_role('tab', name='API Key 登录', exact=True).click()
@@ -202,7 +202,7 @@ with sync_playwright() as p:
     page.wait_for_url('**/projects')
     page.goto(origin+'/workspaces?project='+project)
     page.get_by_role('button',name='重试原发布',exact=True).click()
-    page.get_by_role('dialog').get_by_role('button',name='重试原发布',exact=True).click()
+    console_dialog(page).get_by_role('button',name='重试原发布',exact=True).click()
     expect(page.get_by_text('版本 r1 已发布',exact=True)).to_be_visible()
     assert len(captured)==4 and captured[0]==captured[1]==captured[2]==captured[3]
     page.get_by_role('button',name='完成',exact=True).click()
@@ -226,10 +226,10 @@ with sync_playwright() as p:
     page.get_by_role('button',name='详情',exact=True).click()
     changes=page.get_by_role('list',name='要素变更',exact=True)
     changes.get_by_role('button').filter(has_text='road-1').click()
-    expect(page.get_by_role('dialog')).to_contain_text('18446744073709551615')
-    page.get_by_role('dialog').get_by_role('button',name='GeoJSON',exact=True).click()
+    expect(console_dialog(page)).to_contain_text('18446744073709551615')
+    console_dialog(page).get_by_role('button',name='GeoJSON',exact=True).click()
     expect(page.locator('pre').filter(has_text='18446744073709551615')).to_be_visible()
-    page.get_by_role('button',name='Close',exact=True).click()
+    page.get_by_role('button',name='关闭对话框',exact=True).click()
     page.get_by_role('button',name='撤销',exact=True).click()
     page.get_by_role('button',name='创建撤销工作区',exact=True).click()
     expect(page.get_by_text('工作区已创建：',exact=False)).to_be_visible()
@@ -256,7 +256,7 @@ with sync_playwright() as p:
     row=page.get_by_role('row').filter(has=page.get_by_role('button',name='更多操作 '+mine['id'],exact=True))
     expect(row).to_contain_text('落后 1')
     row.get_by_role('button',name='更新',exact=True).click()
-    update=page.get_by_role('dialog')
+    update=console_dialog(page)
     expect(update).to_contain_text('他人先发布')
     expect(update).to_contain_text('1 个要素与已发布版本冲突')
     update.get_by_role('button',name='解决冲突',exact=True).last.click()
@@ -264,19 +264,19 @@ with sync_playwright() as p:
     expect(conflict.get_by_role('button')).to_have_count(1)
     confirm=page.get_by_role('button',name='更新到 r2',exact=True)
     expect(confirm).to_be_disabled()
-    expect(page.get_by_role('dialog')).to_contain_text('0/1')
-    page.get_by_role('dialog').get_by_role('heading',name='天府广场').click()
+    expect(console_dialog(page)).to_contain_text('0/1')
+    console_dialog(page).get_by_role('heading',name='天府广场').click()
     page.keyboard.press('1')
-    expect(page.get_by_role('dialog')).to_contain_text('1/1')
+    expect(console_dialog(page)).to_contain_text('1/1')
     page.screenshot(path=str(shots/'next-conflict-dialog.png'),full_page=True)
     confirm.click()
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     rebased=command({'action':'workspace','project':merge,'workspace':mine['id']})
     assert rebased['baseRevision']=='2', rebased
     assert command({'action':'conflicts','project':merge,'workspace':mine['id']})['total']=='0'
     page.get_by_role('tab',name='表格',exact=True).click()
     row.get_by_role('button',name='发布',exact=True).click()
-    publish=page.get_by_role('dialog')
+    publish=console_dialog(page)
     expect(publish).to_contain_text('r3')
     publish.get_by_role('button',name='变更明细').click()
     expect(publish.get_by_role('list',name='要素变更',exact=True)).to_contain_text('天府广场')
@@ -286,8 +286,8 @@ with sync_playwright() as p:
     expect(page.locator('.context-card .context-stats dd').first).to_have_text('r3')
     page.get_by_role('link',name='查看版本').click()
     page.wait_for_url(re.compile(r'/history\?.*revision=3'))
-    expect(page.get_by_role('dialog')).to_contain_text('采用我的车道数')
-    page.get_by_role('button',name='Close',exact=True).click()
+    expect(console_dialog(page)).to_contain_text('采用我的车道数')
+    page.get_by_role('button',name='关闭对话框',exact=True).click()
     features=command({'action':'features','project':merge,'dataset':points})['features']
     assert next(f for f in features if f['id']=='p1')['properties']['lanes']==10
     # Resolve-only flow with a bulk action; the publish dialog flags the conflict first.
@@ -295,13 +295,13 @@ with sync_playwright() as p:
     page.get_by_role('tab',name='表格',exact=True).click()
     row=page.get_by_role('row').filter(has=page.get_by_role('button',name='更多操作 '+other['id'],exact=True))
     row.get_by_role('button',name='发布',exact=True).click()
-    expect(page.get_by_role('dialog')).to_contain_text('1 个要素与 r3 冲突')
+    expect(console_dialog(page)).to_contain_text('1 个要素与 r3 冲突')
     expect(page.get_by_role('button',name='确认发布',exact=True)).to_be_disabled()
     publish=page.get_by_role('dialog',name='发布到新版本')
     publish.get_by_role('button',name='变更明细',exact=True).click()
     changes=publish.get_by_role('list',name='要素变更',exact=True)
     expect(changes).to_contain_text('p2')
-    page.get_by_role('dialog').get_by_role('button',name='解决冲突',exact=True).click()
+    console_dialog(page).get_by_role('button',name='解决冲突',exact=True).click()
     page.get_by_role('button',name='批量操作').click()
     page.get_by_role('menuitem',name='全部采用已发布').click()
     page.get_by_role('button',name='应用 1 个解决',exact=True).click()
@@ -357,7 +357,7 @@ with sync_playwright() as p:
     page.get_by_role('button',name='编辑',exact=True).click()
     assert page.get_by_label('要素标识',exact=True).input_value()==spaced_id
     page.get_by_role('button',name='保存到工作区',exact=True).click()
-    expect(page.get_by_role('dialog')).to_have_count(0)
+    expect(console_dialog(page)).to_have_count(0)
     expect(page.locator('.feature-row')).to_have_count(22)
     expect(page.locator('.map-progress')).to_have_count(0)
     expect(page.get_by_role('button',name='添加要素',exact=True)).to_be_enabled()
@@ -367,7 +367,7 @@ with sync_playwright() as p:
     page.locator('.feature-row',has_text='f-00').click()
     page.get_by_role('button',name='编辑',exact=True).click()
     page.get_by_role('button',name='保存到工作区',exact=True).click()
-    expect(page.get_by_role('dialog').get_by_role('alert')).to_be_visible()
+    expect(console_dialog(page).get_by_role('alert')).to_be_visible()
     page.get_by_role('button',name='取消',exact=True).click()
     page.get_by_role('button',name='刷新',exact=True).click()
     page.locator('.feature-row',has_text='f-20').click()

@@ -1,6 +1,6 @@
 "use client";
-import { Card } from "./ui/card";
-import { toast } from "sonner";
+import { Card, CardContent } from "./ui/card";
+import { toast } from "./ui/toast";
 import { call, type Dataset, type Info, type Project } from "@/lib/browser-api";
 import {
   ArrowRight,
@@ -31,9 +31,9 @@ import {
   StatusBadge,
   short,
 } from "./resource-shared";
-import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
-import { Input } from "./ui/input";
+import { Tag } from "./ui/tag";
+import { Button, buttonVariants } from "./ui/button";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
 import {
   Table,
   TableBody,
@@ -57,7 +57,7 @@ export function Projects({ info }: { info?: Info }) {
   );
   return (
     <>
-      <div className="stat-grid">
+      <div className="grid min-w-0 grid-cols-2 gap-3 xl:grid-cols-4">
         <Stat
           icon={FolderKanban}
           label="本页项目"
@@ -90,16 +90,18 @@ export function Projects({ info }: { info?: Info }) {
         toolbar={
           <>
             <PanelTitle title="项目列表" />
-            <div className="toolbar-actions">
-              <div className="search">
-                <Search size={15} aria-hidden="true" />
-                <Input
+            <div className="toolbar-actions min-w-0">
+              <InputGroup className="min-w-0 flex-1 sm:w-56">
+                <InputGroupAddon>
+                  <Search aria-hidden="true" />
+                </InputGroupAddon>
+                <InputGroupInput
                   aria-label="筛选本页项目"
                   placeholder="筛选本页项目…"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                 />
-              </div>
+              </InputGroup>
               <Button onClick={() => setCreate(true)}>
                 <Plus />
                 创建项目
@@ -119,6 +121,7 @@ export function Projects({ info }: { info?: Info }) {
                 <TableHead>发布状态</TableHead>
                 <TableHead>最新版本</TableHead>
                 <TableHead>项目标识</TableHead>
+                <TableHead>我的角色</TableHead>
                 <TableHead className="cell-actions">
                   <span className="sr-only">操作</span>
                 </TableHead>
@@ -144,12 +147,15 @@ export function Projects({ info }: { info?: Info }) {
                     />
                   </TableCell>
                   <TableCell>
-                    <Badge variant="outline" className="revision-tag">
+                    <Tag color="gray" numeric>
                       r{p.head}
-                    </Badge>
+                    </Tag>
                   </TableCell>
                   <TableCell className="mono muted" title={p.id}>
                     {short(p.id)}
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge value={p.role} />
                   </TableCell>
                   <TableCell className="cell-actions">
                     {p.role === "owner" && (
@@ -163,6 +169,7 @@ export function Projects({ info }: { info?: Info }) {
                         </Button>
                         <Button
                           variant="ghost"
+                          tone="destructive"
                           size="sm"
                           onClick={() => setManage({ item: p, remove: true })}
                         >
@@ -170,15 +177,17 @@ export function Projects({ info }: { info?: Info }) {
                         </Button>
                       </>
                     )}
-                    <Button asChild variant="ghost" size="sm">
-                      <Link
-                        aria-label={`打开 ${p.name}`}
-                        href={`/datasets?project=${p.id}`}
-                      >
-                        进入
-                        <ArrowRight />
-                      </Link>
-                    </Button>
+                    <Link
+                      aria-label={`打开 ${p.name}`}
+                      href={`/datasets?project=${p.id}`}
+                      className={buttonVariants({
+                        variant: "ghost",
+                        size: "sm",
+                      })}
+                    >
+                      进入
+                      <ArrowRight />
+                    </Link>
                   </TableCell>
                 </TableRow>
               ))}
@@ -214,7 +223,9 @@ export function Projects({ info }: { info?: Info }) {
                   }
                 : { action: "renameProject", project: manage.item.id, name },
             );
-            toast.success(manage.remove ? "已删除" : "已保存", {
+            toast.add({
+              type: "success",
+              title: manage.remove ? "已删除" : "已保存",
               description: manage.remove ? manage.item.name : name,
             });
             setManage(undefined);
@@ -229,7 +240,11 @@ export function Projects({ info }: { info?: Info }) {
           close={() => setCreate(false)}
           submit={async (name) => {
             await call({ action: "createProject", name });
-            toast.success("已创建项目", { description: name });
+            toast.add({
+              type: "success",
+              title: "已创建项目",
+              description: name,
+            });
             setCreate(false);
             setRefresh((n) => n + 1);
             page.reset();
@@ -251,15 +266,19 @@ function Stat({
   hint?: string;
 }) {
   return (
-    <Card className="stat-card">
-      <div className="stat-card-head">
-        <span>{label}</span>
-        <span className="stat-icon" aria-hidden="true">
-          <Icon />
-        </span>
-      </div>
-      <strong className="stat-value">{value}</strong>
-      {hint && <small>{hint}</small>}
+    <Card size="sm">
+      <CardContent>
+        <dl className="grid min-w-0 gap-1">
+          <dt className="flex items-center gap-2 text-muted-foreground">
+            <Icon size={15} aria-hidden="true" />
+            {label}
+          </dt>
+          <dd className="text-xl font-semibold wrap-anywhere tabular-nums">
+            {value}
+          </dd>
+          {hint && <dd className="text-xs text-muted-foreground">{hint}</dd>}
+        </dl>
+      </CardContent>
     </Card>
   );
 }
@@ -311,7 +330,11 @@ export function Datasets({
       <Panel
         toolbar={
           <>
-            <PanelTitle title="项目数据集" />
+            <PanelTitle title="项目数据集">
+              <Tag color="gray" numeric>
+                本页 {page.busy ? "…" : page.rows.length} 项
+              </Tag>
+            </PanelTitle>
             <Button disabled={!writable} onClick={() => setCreate(true)}>
               <Plus />
               创建数据集
@@ -338,6 +361,7 @@ export function Datasets({
                   <TableCell>
                     <Button
                       variant="link"
+                      size="content"
                       className="name-link"
                       onClick={() => setSelected(d)}
                     >
@@ -347,14 +371,22 @@ export function Datasets({
                       {d.name}
                     </Button>
                     {d.postgisTable && (
-                      <span className="muted">
+                      <p className="muted mono">
                         {d.postgisTable.schema}.{d.postgisTable.table}
-                      </span>
+                      </p>
                     )}
                   </TableCell>
                   <TableCell>
-                    {{ point: "点", line: "线", polygon: "面" }[d.geometryType]}{" "}
-                    · {d.coordinateDimension === 3 ? "三维" : "二维"}
+                    <Tag color="info">
+                      {
+                        { point: "点", line: "线", polygon: "面" }[
+                          d.geometryType
+                        ]
+                      }
+                    </Tag>{" "}
+                    <Tag color="gray">
+                      {d.coordinateDimension === 3 ? "三维" : "二维"}
+                    </Tag>
                   </TableCell>
                   <TableCell className="mono muted">{d.id}</TableCell>
                   <TableCell className="cell-actions">
@@ -369,6 +401,7 @@ export function Datasets({
                     {project.role === "owner" && (
                       <Button
                         variant="ghost"
+                        tone="destructive"
                         size="sm"
                         onClick={() => setManage({ item: d, remove: true })}
                       >
@@ -423,7 +456,9 @@ export function Datasets({
                     name,
                   },
             );
-            toast.success(manage.remove ? "已删除" : "已保存", {
+            toast.add({
+              type: "success",
+              title: manage.remove ? "已删除" : "已保存",
               description: manage.remove ? manage.item.name : name,
             });
             setManage(undefined);
@@ -461,7 +496,7 @@ const bytes = (n: number) =>
 export function ServiceInfo({ info }: { info?: Info }) {
   if (!info) return <Loading rows={3} />;
   return (
-    <div className="stat-grid">
+    <div className="grid gap-3 sm:grid-cols-2">
       <Stat icon={Server} label="服务版本" value={info.version} />
       <Stat
         icon={HardDrive}

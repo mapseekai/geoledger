@@ -16,7 +16,9 @@ import {
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
+import { ButtonGroup } from "./ui/button-group";
+import { Tag } from "./ui/tag";
+import { toast } from "./ui/toast";
 import {
   CopyButton,
   Empty,
@@ -29,7 +31,7 @@ import {
 } from "./common";
 import { Panel, PanelTitle, short, useAction } from "./resource-shared";
 import { Badge } from "./ui/badge";
-import { Button } from "./ui/button";
+import { Button, buttonVariants } from "./ui/button";
 import {
   Table,
   TableCaption,
@@ -133,32 +135,35 @@ export function HistoryPanel({
                 <TableHead>发布者</TableHead>
                 <TableHead>发布时间</TableHead>
                 <TableHead>数据集 / 要素变更</TableHead>
-                <TableHead className="cell-actions">操作</TableHead>
+                <TableHead className="text-end">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {page.rows.map((c) => (
                 <TableRow key={c.revision}>
                   <TableCell>
-                    <span className="rev-cell">
-                      <Badge variant="outline" className="revision-tag">
+                    <span className="inline-flex items-center gap-1.5 font-mono">
+                      <Tag numeric color="gray">
                         r{c.revision}
-                      </Badge>
-                      {c.revision === project.head && (
-                        <Badge className="head-badge">HEAD</Badge>
-                      )}
+                      </Tag>
+                      {c.revision === project.head && <Badge>HEAD</Badge>}
                     </span>
                   </TableCell>
-                  <TableCell className="message-cell">{c.message}</TableCell>
+                  <TableCell className="min-w-32 max-w-72 whitespace-normal wrap-anywhere">
+                    {c.message}
+                  </TableCell>
                   <TableCell>
-                    <span className="subject">
-                      <span className="subject-avatar" aria-hidden="true">
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className="grid size-5 place-items-center rounded-sm bg-muted text-xs font-medium text-muted-foreground"
+                        aria-hidden="true"
+                      >
                         {c.subject.slice(0, 1).toUpperCase()}
                       </span>
                       {c.subject}
                     </span>
                   </TableCell>
-                  <TableCell className="muted">
+                  <TableCell>
                     <RelativeTime value={c.createdAt} />
                   </TableCell>
                   <TableCell>
@@ -168,8 +173,8 @@ export function HistoryPanel({
                       compact
                     />
                   </TableCell>
-                  <TableCell className="cell-actions">
-                    <div className="row-actions">
+                  <TableCell className="text-end">
+                    <ButtonGroup aria-label="版本操作" className="ml-auto">
                       <Button
                         variant="ghost"
                         size="sm"
@@ -190,7 +195,7 @@ export function HistoryPanel({
                         <ArrowDownToLine />
                         撤销
                       </Button>
-                    </div>
+                    </ButtonGroup>
                   </TableCell>
                 </TableRow>
               ))}
@@ -209,14 +214,16 @@ export function HistoryPanel({
           description={inspect.message}
           meta={
             <>
-              <Badge variant="outline" className="meta-chip">
+              <Badge variant="outline" className="max-w-full">
                 {inspect.subject}
               </Badge>
-              <Badge variant="outline" className="meta-chip">
+              <Badge variant="outline" className="max-w-full">
                 <RelativeTime value={inspect.createdAt} plain />
               </Badge>
-              <Badge variant="outline" className="meta-chip">
-                <span className="mono">{short(inspect.sourceWorkspace)}</span>
+              <Badge variant="outline" className="max-w-full">
+                <span className="font-mono">
+                  {short(inspect.sourceWorkspace)}
+                </span>
                 <CopyButton
                   value={inspect.sourceWorkspace}
                   label="复制来源工作区"
@@ -256,11 +263,12 @@ export function HistoryPanel({
                 <Button variant="outline" onClick={() => setRestore(undefined)}>
                   关闭
                 </Button>
-                <Button asChild>
-                  <Link href={`/workspaces?project=${project.id}`}>
-                    前往工作区查看
-                  </Link>
-                </Button>
+                <Link
+                  href={`/workspaces?project=${project.id}`}
+                  className={buttonVariants()}
+                >
+                  前往工作区查看
+                </Link>
               </>
             ) : (
               <>
@@ -281,7 +289,9 @@ export function HistoryPanel({
                         revision: restore.revision,
                       });
                       setCreated(workspace);
-                      toast.success("已创建撤销工作区", {
+                      toast.add({
+                        type: "success",
+                        title: "已创建撤销工作区",
                         description: workspace.id,
                       });
                     })
@@ -296,7 +306,7 @@ export function HistoryPanel({
           {created ? (
             <Notice tone="success" icon={<CircleCheck aria-hidden="true" />}>
               <span>
-                工作区已创建：<span className="mono">{created.id}</span>
+                工作区已创建：<span className="font-mono">{created.id}</span>
               </span>
               <CopyButton value={created.id} label="复制标识" />
             </Notice>

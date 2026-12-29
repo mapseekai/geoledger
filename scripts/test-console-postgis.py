@@ -3,7 +3,7 @@
 import argparse,json,uuid,re
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
-from browser_test_support import add_browser_arguments,launch_browser
+from browser_test_support import console_dialog, add_browser_arguments,launch_browser
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--url',required=True);p.add_argument('--api-key-file',required=True);add_browser_arguments(p);p.add_argument('--screenshots',default='/tmp/geoledger-postgis-shots');a=p.parse_args()
 token=Path(a.api_key_file).read_text().strip()
@@ -22,7 +22,7 @@ with sync_playwright() as pw:
     page.get_by_role('button',name='创建数据集',exact=True).click();page.get_by_label('名称',exact=True).fill('已有道路')
     page.get_by_role('combobox',name='数据来源',exact=True).click();page.get_by_role('option',name='纳管已有 PostGIS 表',exact=True).click()
     page.get_by_label('Schema',exact=True).fill('business');page.get_by_label('数据表',exact=True).fill('roads')
-    page.get_by_role('button',name='纳管',exact=True).click();expect(page.get_by_role('dialog')).to_have_count(0,timeout=30000)
+    page.get_by_role('button',name='纳管',exact=True).click();expect(console_dialog(page)).to_have_count(0,timeout=30000)
     dataset=call({'action':'datasets','project':project})[0]
     assert dataset['geometryType']=='line' and dataset['postgisTable']['table']=='roads'
     assert call({'action':'project','project':project})['head']=='1'
@@ -34,7 +34,7 @@ with sync_playwright() as pw:
     page.locator('.feature-row').first.click();page.get_by_role('button',name='编辑',exact=True).click()
     feature={'type':'Feature','properties':{'name':'Edited in GeoLedger'},'geometry':{'type':'LineString','coordinates':[[104,35],[106,37]]}}
     page.get_by_label('GeoJSON',exact=True).fill(json.dumps(feature))
-    page.get_by_role('button',name='保存到工作区',exact=True).click();expect(page.get_by_role('dialog')).to_have_count(0,timeout=30000)
+    page.get_by_role('button',name='保存到工作区',exact=True).click();expect(console_dialog(page)).to_have_count(0,timeout=30000)
     page.get_by_role('button',name='发布版本',exact=True).click()
     page.get_by_label('版本说明',exact=True).fill('Web table binding')
     page.get_by_role('button',name='确认发布',exact=True).click()

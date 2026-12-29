@@ -5,6 +5,7 @@ import argparse
 import json
 from pathlib import Path
 import uuid
+from browser_test_support import console_dialog
 from playwright.sync_api import sync_playwright, expect
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -113,7 +114,7 @@ with sync_playwright() as p:
     expect(page.get_by_role('alert').filter(has_text=re.compile(r'\S'))).to_be_visible(timeout=30000)
     assert committed[0]
     page.get_by_role('button',name='继续导入',exact=True).click()
-    expect(page.get_by_role('dialog')).to_have_count(0,timeout=60000)
+    expect(console_dialog(page)).to_have_count(0,timeout=60000)
     assert failed[0]
     assert saves[3]['edits'] != saves[4]['edits'], 'committed batch must not be saved twice'
     assert saves[1]['edits']==saves[2]['edits']

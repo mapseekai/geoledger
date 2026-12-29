@@ -67,3 +67,14 @@ test("business UI uses shared primitives instead of raw controls", () => {
   };
   scan(join(process.cwd(), "src"));
 });
+
+test("the console uses one Base UI primitive stack", () => {
+  const { packages } = JSON.parse(readFileSync("package-lock.json", "utf8"));
+  assert.ok(packages["node_modules/@base-ui/react"]);
+  for (const path of Object.keys(packages)) {
+    assert.doesNotMatch(
+      path,
+      /node_modules\/(?:@radix-ui\/|(?:radix-ui|cmdk|sonner)$)/,
+    );
+  }
+});

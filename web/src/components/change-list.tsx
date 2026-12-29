@@ -1,10 +1,4 @@
 "use client";
-import { Table } from "./ui/table";
-import { TableHeader } from "./ui/table";
-import { TableRow } from "./ui/table";
-import { TableHead } from "./ui/table";
-import { TableBody } from "./ui/table";
-import { TableCell } from "./ui/table";
 import {
   diffRows,
   featureName,
@@ -20,7 +14,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Empty, ErrorBox, ListSkeleton } from "./common";
 import { GeometryPreview } from "./geometry-preview";
 import { useDatasetNames } from "./use-datasets";
-import { Badge } from "./ui/badge";
+import {
+  Table,
+  TableHeader,
+  TableHead,
+  TableBody,
+  TableCell,
+  TableRow,
+} from "./ui/table";
+import { Tag } from "./ui/tag";
 import { Button } from "./ui/button";
 import {
   Collapsible,
@@ -37,16 +39,19 @@ export const kindLabel: Record<ChangeKind, string> = {
 };
 export function KindBadge({ kind }: { kind: ChangeKind }) {
   return (
-    <Badge
-      variant="outline"
-      className={cn("kind-badge", {
-        "is-added": kind === "added",
-        "is-modified": kind === "modified",
-        "is-deleted": kind === "deleted",
-      })}
+    <Tag
+      color={
+        kind === "added"
+          ? "blue"
+          : kind === "deleted"
+            ? "destructive"
+            : kind === "modified"
+              ? "yellow"
+              : "gray"
+      }
     >
       {kindLabel[kind]}
-    </Badge>
+    </Tag>
   );
 }
 export type ChangePage = {
@@ -114,21 +119,28 @@ export function ChangeList({
     <div className={cn("change-list", className)}>
       {rows.length > 0 && (
         <ToggleGroup
-          type="single"
           size="sm"
+          spacing={0}
           variant="outline"
-          value={filter}
-          onValueChange={(value) => value && setFilter(value as typeof filter)}
+          value={[filter]}
+          onValueChange={([value]) => {
+            if (value) setFilter(value as typeof filter);
+          }}
           aria-label="按变更类型筛选"
-          className="filter-group"
+          className="max-w-full flex-wrap"
         >
           <ToggleGroupItem value="all">
-            全部 <span className="filter-count">{count(rows.length)}</span>
+            全部{" "}
+            <span className="tabular-nums opacity-80">
+              {count(rows.length)}
+            </span>
           </ToggleGroupItem>
           {(["added", "modified", "deleted"] as const).map((kind) => (
             <ToggleGroupItem key={kind} value={kind} disabled={!counts[kind]}>
               {kindLabel[kind]}
-              <span className="filter-count">{count(counts[kind])}</span>
+              <span className="tabular-nums opacity-80">
+                {count(counts[kind])}
+              </span>
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
@@ -188,7 +200,7 @@ function ChangeItem({
           <KindBadge kind={change.kind} />
           <span className="change-title">
             <strong>{name ?? change.featureId}</strong>
-            {name && <span className="mono">{change.featureId}</span>}
+            {name && <span className="font-mono">{change.featureId}</span>}
           </span>
           <span className="change-dataset" title={change.dataset}>
             {dataset}
@@ -276,7 +288,7 @@ function ChangeDetail({
           </TableBody>
         </Table>
         <GeometryPreview
-          className="is-compact"
+          className="max-w-72"
           layers={[
             {
               id: "before",
@@ -307,7 +319,7 @@ function ChangeDetail({
         GeoJSON
       </Button>
       {raw && (
-        <pre className="json-view">
+        <pre className="overflow-auto max-h-80 rounded-md bg-muted p-3 font-mono text-xs">
           {stringify(change.after ?? change.before, undefined, 2)}
         </pre>
       )}
