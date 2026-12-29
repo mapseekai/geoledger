@@ -18,7 +18,7 @@
 
 ## 候选版本与发布配置
 
-当前正式版候选为 `0.4.2`，Python 包使用相同版本。创建标签前执行 `python3 scripts/check-release-version.py --tag v0.4.2`，将通过检查的提交作为候选 SHA。
+当前正式版候选为 `0.4.3`，Python 包使用相同版本。创建标签前执行 `python3 scripts/check-release-version.py --tag v0.4.3`，将通过检查的提交作为候选 SHA。
 
 ### 仅源码与 Docker Hub 的预发布
 

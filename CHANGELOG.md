@@ -4,6 +4,17 @@
 
 发布时把 `Unreleased` 改为版本号与日期（与 `Cargo.toml`、`sdk/ts/package.json`、`sdk/python/pyproject.toml` 一致），发布流程从对应段落生成 Release 说明。
 
+## [0.4.3] - 2026-12-29
+
+### Changed
+
+- 使用 Mapseek UI 的 Base UI 组件重写 Web 控制台，保留原有主题，统一桌面端和移动端的页面、导航与弹窗布局。
+
+### Fixed
+
+- 修正密码、API Key 和搜索框内文字与图标的垂直对齐，以及工作区冲突提示和密钥管理操作按钮的错位。
+- 使用快捷键折叠侧栏时，将焦点移至导航开关，防止键盘焦点停留在屏幕外。
+
 ## [0.4.2] - 2026-12-29
 
 ### Security
