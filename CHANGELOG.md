@@ -4,6 +4,12 @@
 
 发布时把 `Unreleased` 改为版本号与日期（与 `Cargo.toml`、`sdk/ts/package.json`、`sdk/python/pyproject.toml` 一致），发布流程从对应段落生成 Release 说明。
 
+## [0.4.2] - 2026-12-29
+
+### Security
+
+- 将 Linux AMD64 和 ARM64 镜像中用于重建 TypeScript 编译器的 Go 工具链升级至 1.27.5，并更新归档大小和 SHA-256 校验值。
+
 ## [0.4.1] - 2026-12-28
 
 ### Fixed

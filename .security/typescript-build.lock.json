@@ -6,17 +6,17 @@
     "url": "https://codeload.github.com/microsoft/typescript-go/tar.gz/715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
     "sha256": "4709b1efcd0669f0d4d5e1b6ee6e731173e32e7698058ba2e1553086f8a1058b"
   },
-  "go_version": "1.27.4",
+  "go_version": "1.27.5",
   "go_archives": {
     "amd64": {
-      "url": "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz",
-      "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
-      "bytes": 70680823
+      "url": "https://go.dev/dl/go1.27.5.linux-amd64.tar.gz",
+      "sha256": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
+      "bytes": 70771336
     },
     "arm64": {
-      "url": "https://go.dev/dl/go1.27.4.linux-arm64.tar.gz",
-      "sha256": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92",
-      "bytes": 67129258
+      "url": "https://go.dev/dl/go1.27.5.linux-arm64.tar.gz",
+      "sha256": "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb",
+      "bytes": 67208130
     }
   },
   "module_files": {
