@@ -717,6 +717,77 @@ class ReleaseInventoryTests(unittest.TestCase):
         for broken in ([], records * 2, [dict(records[0], source_sha='c'*40)], [dict(records[0], image='ghcr.io/test/combined:latest')]):
             with self.assertRaises(ValueError): audit.validate_inventories(broken, SHA)
 
+    def test_auto_selection_skips_only_confirmed_source_release(self):
+        audit = load('published_audit', 'audit-published-images.py')
+        repo = 'mapseekai/geoledger'
+        source = audit.SOURCE_ONLY_RELEASES[(repo, 'v0.4.1')]
+        with patch.object(audit.subprocess, 'check_output', side_effect=[
+            json.dumps([{'tagName': 'v0.4.1'}, {'tagName': 'v0.3.0-alpha.9'}]),
+            source + '\n', json.dumps({'tagName': 'v0.4.1', 'isDraft': False, 'assets': []}), SHA + '\n',
+        ]) as read:
+            tag, resolved, skipped = audit.select_release(repo, '')
+        self.assertEqual((tag, resolved), ('v0.3.0-alpha.9', SHA))
+        self.assertEqual([(item['tag'], item['status']) for item in skipped], [('v0.4.1', 'not_applicable')])
+        self.assertIn('--exclude-drafts', read.call_args_list[0].args[0])
+        self.assertEqual(read.call_args_list[3].args[0][2], f'repos/{repo}/commits/v0.3.0-alpha.9')
+
+    def test_explicit_source_only_is_not_a_scan_pass(self):
+        audit = load('published_audit', 'audit-published-images.py')
+        repo = 'mapseekai/geoledger'
+        source = audit.SOURCE_ONLY_RELEASES[(repo, 'v0.4.1')]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, 'argv', ['audit', '--repository', repo, '--tag', 'v0.4.1', '--output', tmp]), patch.object(audit.subprocess, 'check_output', side_effect=[
+            source + '\n', json.dumps({'tagName': 'v0.4.1', 'isDraft': False, 'assets': []}),
+        ]), patch.object(audit.subprocess, 'run') as run:
+            audit.main()
+            run.assert_not_called()
+            status = json.loads((Path(tmp)/'audit-status.json').read_text())
+            self.assertEqual(status['status'], 'not_applicable')
+            self.assertEqual(status['source_sha'], source)
+            self.assertNotIn('images', status)
+
+    def test_source_only_exception_requires_exact_identity_and_valid_metadata(self):
+        audit = load('published_audit', 'audit-published-images.py')
+        repo, tag = 'mapseekai/geoledger', 'v0.4.1'
+        source = audit.SOURCE_ONLY_RELEASES[(repo, tag)]
+        with patch.object(audit.subprocess, 'check_output') as read:
+            self.assertFalse(audit.is_source_only_release('another/repo', tag, source))
+            with self.assertRaises(ValueError): audit.is_source_only_release(repo, tag, SHA)
+            read.assert_not_called()
+            for metadata in ({'tagName': tag, 'isDraft': True, 'assets': []}, {'tagName': tag, 'isDraft': False}, {'tagName': 'v9.0.0', 'isDraft': False, 'assets': []}):
+                read.return_value = json.dumps(metadata)
+                with self.subTest(metadata=metadata), self.assertRaises(ValueError):
+                    audit.is_source_only_release(repo, tag, source)
+            read.return_value = json.dumps({'tagName': tag, 'isDraft': False, 'assets': [{'name': 'geoledger-images.json'}]})
+            self.assertFalse(audit.is_source_only_release(repo, tag, source))
+            read.side_effect = subprocess.CalledProcessError(1, ['gh'])
+            with self.assertRaises(subprocess.CalledProcessError): audit.is_source_only_release(repo, tag, source)
+
+    def test_unknown_release_missing_inventory_fails_without_falling_back(self):
+        audit = load('published_audit', 'audit-published-images.py')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, 'argv', ['audit', '--repository', 'mapseekai/geoledger', '--output', tmp]), patch.object(audit.subprocess, 'check_output', side_effect=[
+            json.dumps([{'tagName': 'v0.4.3'}, {'tagName': 'v0.3.0-alpha.9'}]), SHA + '\n',
+        ]) as read, patch.object(audit.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, ['gh'])) as run:
+            with self.assertRaises(subprocess.CalledProcessError): audit.main()
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(run.call_args.args[0][:4], ['gh', 'release', 'download', 'v0.4.3'])
+            status = json.loads((Path(tmp)/'audit-status.json').read_text())
+            self.assertEqual(status['tag'], 'v0.4.3')
+            self.assertEqual(status['status'], 'incomplete')
+            self.assertEqual(status['skipped_releases'], [])
+
+    def test_auto_selection_without_image_release_remains_incomplete(self):
+        audit = load('published_audit', 'audit-published-images.py')
+        repo = 'mapseekai/geoledger'
+        source = audit.SOURCE_ONLY_RELEASES[(repo, 'v0.4.1')]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(sys, 'argv', ['audit', '--repository', repo, '--output', tmp]), patch.object(audit.subprocess, 'check_output', side_effect=[
+            json.dumps([{'tagName': 'v0.4.1'}]), source + '\n', json.dumps({'tagName': 'v0.4.1', 'isDraft': False, 'assets': []}),
+        ]), patch.object(audit.subprocess, 'run') as run:
+            with self.assertRaisesRegex(ValueError, 'nothing was audited'): audit.main()
+            run.assert_not_called()
+            status = json.loads((Path(tmp)/'audit-status.json').read_text())
+            self.assertEqual(status['status'], 'incomplete')
+            self.assertEqual(status['skipped_releases'][0]['tag'], 'v0.4.1')
+
     def test_baseline_download_requires_sha_and_never_falls_back_to_checkout(self):
         audit = load('published_audit', 'audit-published-images.py')
         with tempfile.TemporaryDirectory() as tmp:
@@ -735,7 +806,13 @@ class ReleaseInventoryTests(unittest.TestCase):
             self.assertFalse(destination.exists())
 
     def test_published_audit_uses_release_data_and_current_policy_end_to_end(self):
+        self._check_published_audit_uses_release_data(False)
+        self._check_published_audit_uses_release_data(True)
+
+    def _check_published_audit_uses_release_data(self, automatic):
         audit = load('published_audit', 'audit-published-images.py')
+        repo = 'mapseekai/geoledger' if automatic else 'test/repo'
+        tag = 'v0.3.0-alpha.9' if automatic else 'v1.0.0'
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             layout = root / 'original'
@@ -747,15 +824,23 @@ class ReleaseInventoryTests(unittest.TestCase):
             version = json.loads((ROOT / '.security/trivy.lock.json').read_text())['version']
             scanned = []
             def read(command, **kwargs):
+                if automatic and command[:3] == ['gh', 'release', 'list']:
+                    return json.dumps([{'tagName': 'v0.4.1'}, {'tagName': tag}])
+                if automatic and command[:3] == ['gh', 'release', 'view']:
+                    return json.dumps({'tagName': 'v0.4.1', 'isDraft': False, 'assets': []})
                 if command[:2] == ['gh', 'api']:
                     if '/commits/' in command[2]:
+                        if automatic and command[2].endswith('/v0.4.1'):
+                            return audit.SOURCE_ONLY_RELEASES[(repo, 'v0.4.1')] + '\n'
+                        self.assertEqual(command[2], f'repos/{repo}/commits/{tag}')
                         return SHA + '\n'
-                    self.assertEqual(command[2], f'repos/test/repo/contents/Cargo.lock?ref={SHA}')
+                    self.assertEqual(command[2], f'repos/{repo}/contents/Cargo.lock?ref={SHA}')
                     return baseline
                 self.assertEqual(command, ['trivy', '--version'])
                 return f'Version: {version}\n'
             def run(command, **kwargs):
                 if command[:3] == ['gh', 'release', 'download']:
+                    self.assertEqual(command[3], tag)
                     directory = Path(command[command.index('--dir') + 1])
                     (directory / 'geoledger-images.json').write_text(json.dumps(records[0]))
                 elif command[:2] == ['skopeo', 'copy']:
@@ -777,13 +862,18 @@ class ReleaseInventoryTests(unittest.TestCase):
                     value['Metadata'].update(ImageID=manifest['config']['digest'], ImageConfig={'os': os_name, 'architecture': arch})
                     Path(command[command.index('--output') + 1]).write_text(json.dumps(value))
                 return subprocess.CompletedProcess(command, 0)
-            with patch.object(sys, 'argv', ['audit', '--repository', 'test/repo', '--tag', 'v1.0.0', '--output', str(output)]), patch.object(audit.subprocess, 'check_output', side_effect=read), patch.object(audit.subprocess, 'run', side_effect=run), patch('builtins.print'):
+            argv = ['audit', '--repository', repo, '--output', str(output)]
+            if not automatic:
+                argv += ['--tag', tag]
+            with patch.object(sys, 'argv', argv), patch.object(audit.subprocess, 'check_output', side_effect=read), patch.object(audit.subprocess, 'run', side_effect=run), patch('builtins.print'):
                 audit.main()
             self.assertEqual(set(scanned), gate.DEFAULT_PLATFORMS)
             self.assertEqual(len(scanned), 2)
             self.assertEqual((output / 'source/Cargo.lock').read_bytes(), baseline)
             status = json.loads((output / 'audit-status.json').read_text())
             self.assertEqual(status['status'], 'passed')
+            self.assertEqual(status['tag'], tag)
+            self.assertEqual([x['tag'] for x in status['skipped_releases']], ['v0.4.1'] if automatic else [])
             self.assertEqual(status['source_sha'], SHA)
             self.assertEqual(status['images'], records)
             self.assertEqual(json.loads((output / 'combined/gate.json').read_text())['scanner'], version)

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release containing the image inventories; empty selects newest non-draft release
+        description: Release tag; empty selects newest non-draft image release (skips verified source-only releases)
         required: false
         type: string
 permissions:

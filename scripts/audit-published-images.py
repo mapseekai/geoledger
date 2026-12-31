@@ -11,6 +11,58 @@ import tempfile
 import tomllib
 
 
+# Confirmed source/Go SDK-only release; do not infer this from a missing asset.
+# https://github.com/mapseekai/geoledger/releases/tag/v0.4.1
+SOURCE_ONLY_RELEASES = {
+    ('mapseekai/geoledger', 'v0.4.1'): '265070f68d005a67047f5eb6bfcc9cdb83a66d8d',
+}
+
+
+def resolve_release_sha(repository: str, tag: str) -> str:
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?', tag):
+        raise ValueError('invalid release tag')
+    source_sha = subprocess.check_output(['gh', 'api', f'repos/{repository}/commits/{tag}', '--jq', '.sha'], text=True, timeout=60).strip()
+    if not re.fullmatch(r'[0-9a-f]{40}', source_sha):
+        raise ValueError('release tag did not resolve to an immutable source SHA')
+    return source_sha
+
+
+def is_source_only_release(repository: str, tag: str, source_sha: str) -> bool:
+    expected = SOURCE_ONLY_RELEASES.get((repository, tag))
+    if expected is None:
+        return False
+    if source_sha != expected:
+        raise ValueError('source-only release tag differs from recorded source SHA')
+    release = json.loads(subprocess.check_output([
+        'gh', 'release', 'view', tag, '--repo', repository, '--json', 'tagName,isDraft,assets',
+    ], text=True, timeout=60))
+    if release.get('tagName') != tag or release.get('isDraft') is not False or not isinstance(release.get('assets'), list):
+        raise ValueError('could not verify published source-only release')
+    # GitHub's generated source archives are not uploaded Release assets.
+    # Any uploaded asset is unexpected; the normal inventory gate must run.
+    return not release['assets']
+
+
+def select_release(repository: str, requested_tag: str):
+    if requested_tag:
+        tags = [requested_tag]
+    else:
+        releases = json.loads(subprocess.check_output([
+            'gh', 'release', 'list', '--repo', repository, '--exclude-drafts',
+            '--limit', '100', '--json', 'tagName',
+        ], text=True, timeout=60))
+        tags = [release['tagName'] for release in releases]
+    skipped = []
+    for tag in tags:
+        source_sha = resolve_release_sha(repository, tag)
+        if not is_source_only_release(repository, tag, source_sha):
+            return tag, source_sha, skipped
+        skipped.append({'tag': tag, 'source_sha': source_sha, 'status': 'not_applicable',
+                        'reason': 'confirmed source/Go SDK-only release; no image distributed'})
+        print(f'NOT APPLICABLE {tag}: source/Go SDK-only release')
+    return None, None, skipped
+
+
 def download_cargo_lock(repository: str, source_sha: str, destination: Path) -> None:
     """Read data at the release commit; keep executing the current gate policy."""
     if not re.fullmatch(r'[0-9a-f]{40}', source_sha):
@@ -47,19 +99,20 @@ def main() -> None:
     args = parser.parse_args()
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', args.repository):
         raise ValueError('invalid repository')
-    tag = args.tag
-    if not tag:
-        releases = json.loads(subprocess.check_output(['gh', 'release', 'list', '--repo', args.repository, '--exclude-drafts', '--limit', '1', '--json', 'tagName'], text=True, timeout=60))
-        if not releases:
-            raise ValueError('no release exists; nothing was audited')
-        tag = releases[0]['tagName']
-    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9][A-Za-z0-9.-]*)?', tag):
-        raise ValueError('invalid release tag')
-    source_sha = subprocess.check_output(['gh', 'api', f'repos/{args.repository}/commits/{tag}', '--jq', '.sha'], text=True, timeout=60).strip()
-    if not re.fullmatch(r'[0-9a-f]{40}', source_sha):
-        raise ValueError('release tag did not resolve to an immutable source SHA')
     args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / 'audit-status.json').write_text(json.dumps({'tag': tag, 'status': 'incomplete', 'reason': 'inventory download or scan has not completed'}, indent=2))
+    status_file = args.output / 'audit-status.json'
+    status_file.write_text(json.dumps({'requested_tag': args.tag or None, 'status': 'incomplete',
+                                      'reason': 'release selection has not completed'}, indent=2) + '\n')
+    tag, source_sha, skipped = select_release(args.repository, args.tag)
+    if tag is None:
+        if args.tag and skipped:
+            status_file.write_text(json.dumps(skipped[0], indent=2) + '\n')
+            return
+        status_file.write_text(json.dumps({'status': 'incomplete', 'skipped_releases': skipped,
+                                          'reason': 'no image-bearing release selected; nothing was audited'}, indent=2) + '\n')
+        raise ValueError('no image-bearing release selected; nothing was audited')
+    status_file.write_text(json.dumps({'tag': tag, 'source_sha': source_sha, 'skipped_releases': skipped,
+                                      'status': 'incomplete', 'reason': 'inventory download or scan has not completed'}, indent=2) + '\n')
     spec = importlib.util.spec_from_file_location('image_gate', Path(__file__).with_name('image-gate.py'))
     gate = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gate)
@@ -73,9 +126,9 @@ def main() -> None:
         cargo_lock = args.output / 'source' / 'Cargo.lock'
         download_cargo_lock(args.repository, source_sha, cargo_lock)
         status = {'tag': tag, 'source_sha': source_sha, 'cargo_lock': 'source/Cargo.lock',
-                  'cargo_lock_sha256': gate.digest_file(cargo_lock), 'images': records,
+                  'cargo_lock_sha256': gate.digest_file(cargo_lock), 'images': records, 'skipped_releases': skipped,
                   'status': 'incomplete', 'reason': 'image scan has not completed'}
-        (args.output / 'audit-status.json').write_text(json.dumps(status, indent=2) + '\n')
+        status_file.write_text(json.dumps(status, indent=2) + '\n')
         failures = []
         for record in records:
             image = record['image']
@@ -94,11 +147,11 @@ def main() -> None:
                 failures.append(f'{kind}: {error}')
         if failures:
             status.update(status='failed', reason='; '.join(failures))
-            (args.output / 'audit-status.json').write_text(json.dumps(status, indent=2) + '\n')
+            status_file.write_text(json.dumps(status, indent=2) + '\n')
             raise RuntimeError('; '.join(failures))
     status.update(status='passed')
     status.pop('reason')
-    (args.output / 'audit-status.json').write_text(json.dumps(status, indent=2) + '\n')
+    status_file.write_text(json.dumps(status, indent=2) + '\n')
     print(f'PASS published {tag}: combined image digest and both architectures audited')
 
 
