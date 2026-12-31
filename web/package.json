@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@base-ui/react": "1.6.0",
-    "@fontsource-variable/inter": "5.3.2",
+    "@fontsource-variable/inter": "6.0.1",
     "@geoledger/client": "file:../sdk/ts",
     "@tabler/icons-react": "3.46.0",
     "@tailwindcss/postcss": "4.3.5",
